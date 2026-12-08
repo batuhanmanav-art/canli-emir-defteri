@@ -166,13 +166,14 @@ function draw(){requestAnimationFrame(draw);
   if(now-refCache.t>700){const vals=[];for(let i=i0;i<cols.length&&cols[i].t<=t1;i++){const c=cols[i];for(let j=0;j<c.k.length;j++){const p=c.k[j]*tk;if(p>lo&&p<hi)vals.push(c.v[j])}}
     vals.sort((a,b)=>a-b);refCache={t:now,v:vals.length?vals[Math.floor(vals.length*0.985)]||1:1}}
   const ref=refCache.v,cw=Math.max(1,PW*COL_MS/(t1-t0))+0.5;
-  for(let i=i0;i<cols.length&&cols[i].t<=t1;i++){const c=cols[i],x=X(c.t);if(x>PW)break;for(let j=0;j<c.k.length;j++){const p=c.k[j]*tk;if(p<lo||p>hi)continue;const v=c.v[j]/ref;if(v<0.06)continue;
+  for(let i=i0;i<cols.length&&cols[i].t<=t1;i++){const c=cols[i],x=X(c.t);if(x>PW)break;for(let j=0;j<c.k.length;j++){const p=c.k[j]*tk;if(p<lo||p>hi)continue;const v=c.v[j]/ref;if(v<0.12)continue;
     ctx.fillStyle=heat(Math.sqrt(v));ctx.fillRect(x,Y(p)-bh/2,cw,bh)}}
+  ctx.fillStyle='rgba(7,9,13,.35)';ctx.fillRect(0,0,PW,H);
   // mumlar
   const cwid=Math.max(1,PW*60000/(t1-t0)*0.6);ctx.lineWidth=1;
-  for(const k of vis){const x=X(k.t+30000);if(x>PW)continue;const up=k.c>=k.o;ctx.strokeStyle=ctx.fillStyle=up?'rgba(22,224,138,.9)':'rgba(255,77,94,.9)';
+  for(const k of vis){const x=X(k.t+30000);if(x>PW)continue;const up=k.c>=k.o;ctx.strokeStyle=ctx.fillStyle=up?'#16e08a':'#ff4d5e';ctx.lineWidth=1.5;
     ctx.beginPath();ctx.moveTo(x,Y(k.h));ctx.lineTo(x,Y(k.l));ctx.stroke();
-    const y1=Y(Math.max(k.o,k.c)),y2=Y(Math.min(k.o,k.c));ctx.globalAlpha=.6;ctx.fillRect(x-cwid/2,y1,cwid,Math.max(1,y2-y1));ctx.globalAlpha=1}
+    const y1=Y(Math.max(k.o,k.c)),y2=Y(Math.min(k.o,k.c)),hh=Math.max(1,y2-y1);ctx.fillRect(x-cwid/2,y1,cwid,hh);if(cwid>3){ctx.strokeStyle='#000';ctx.strokeRect(x-cwid/2,y1,cwid,hh)}}
   // büyük işlem baloncukları
   const big=CFG[sym].big;
   for(const k in curTr){const o=curTr[k];if(o.t<t0||o.t>t1||o.v<big)continue;const x=X(o.t);if(x>PW)continue;const r=Math.min(26,3+Math.sqrt(o.v/big)*4);
