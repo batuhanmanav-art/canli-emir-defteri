@@ -37,7 +37,7 @@ canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
   <div id="px">–</div>
   <div class="stat">1 dk delta <b id="dl">–</b></div>
   <div class="stat">Alıcı % (1 dk) <b id="bp">–</b></div>
-  <div class="win"><button data-w="15">15 dk</button><button data-w="30" class="on">30 dk</button><button data-w="60">60 dk</button></div>
+  <div class="win"><button data-w="15">15 dk</button><button data-w="30" class="on">30 dk</button><button data-w="60">60 dk</button><button data-w="120">2 sa</button></div>
   <div id="st">Bağlanıyor…</div>
 </header>
 <div id="wrap"><canvas id="cv"></canvas></div>
@@ -46,14 +46,24 @@ canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
   <span><span class="dot" style="background:var(--buy)"></span>Gerçekleşen alış</span>
   <span><span class="dot" style="background:var(--sell)"></span>Gerçekleşen satış</span>
   <span>Sağ kenar: anlık defter (camgöbeği alış, turuncu satış)</span>
-  <span>Isı haritası sayfa açıldığı andan itibaren birikir · Binance spot · tavsiye değildir</span>
+  <span>Isı haritası uygulama açıkken birikir ve telefonda saklanır (son 2 saat); kapalıyken geçen süre boş görünür · Binance spot · tavsiye değildir</span>
 </div>
 <div id="walls"></div>
 <script>
 {
 const CFG={BTCUSDT:{tick:10,big:50000,dec:1},ETHUSDT:{tick:0.5,big:25000,dec:2}};
 const COL_MS=5000;
+const KEEP_MS=125*60000,LS='ed-v2-';
 let sym='BTCUSDT',winMin=30,ws=null,book=null,buf=[],snapId=0,kl=[],cols=[],trades=[],curTr={},gen=0;
+// Her sembolün geçmişi ayrı tutulur ve cihazda saklanır (yeniden bağlanınca silinmez)
+const ST={};
+function loadSt(s){if(ST[s])return ST[s];let o={cols:[],curTr:{}};
+  try{const r=JSON.parse(localStorage.getItem(LS+s)||'null');if(r){const cut=Date.now()-KEEP_MS;o.cols=(r.cols||[]).filter(c=>c.t>=cut);for(const t of r.tr||[])if(t[0]>=cut)o.curTr[t[0]+'|'+t[3]+'|'+t[1]]={t:t[0],p:t[1],v:t[2],buy:!!t[3]}}}catch(e){}
+  return ST[s]=o}
+function saveSt(){for(const s in ST){const o=ST[s];try{const tr=Object.values(o.curTr).filter(t=>t.v>=CFG[s].big*0.5).map(t=>[t.t,+t.p.toFixed(CFG[s].dec),Math.round(t.v),t.buy?1:0]);
+  localStorage.setItem(LS+s,JSON.stringify({cols:o.cols,tr}))}catch(e){try{o.cols=o.cols.slice(Math.floor(o.cols.length/3))}catch(_){}}}}
+setInterval(saveSt,15000);addEventListener('pagehide',saveSt);
+document.addEventListener('visibilitychange',()=>{if(document.hidden)saveSt();else if(!ws||ws.readyState>1)start()});
 const cv=document.getElementById('cv'),ctx=cv.getContext('2d');
 const $=id=>document.getElementById(id);
 const fmt=(p)=>p.toLocaleString('tr-TR',{minimumFractionDigits:CFG[sym].dec,maximumFractionDigits:CFG[sym].dec});
@@ -61,17 +71,18 @@ const usd=v=>v>=1e6?(v/1e6).toFixed(1)+'M $':Math.round(v/1e3)+'K $';
 
 async function start(){
   const g=++gen;if(ws){ws.onclose=null;ws.close()}
-  book=null;buf=[];cols=[];trades=[];curTr={};kl=[];
-  $('st').textContent='Bağlanıyor…';
+  const so=loadSt(sym);cols=so.cols;curTr=so.curTr;
+  book=null;buf=[];trades=[];
+  $('st').textContent=cols.length?'Yeniden bağlanıyor… (geçmiş korunuyor)':'Bağlanıyor…';
   const s=sym.toLowerCase();
   ws=new WebSocket(`wss://stream.binance.com:9443/stream?streams=${s}@depth@100ms/${s}@aggTrade/${s}@kline_1m`);
   ws.onmessage=e=>{if(g!==gen)return;const m=JSON.parse(e.data),d=m.data;
     if(m.stream.endsWith('@depth@100ms')){book?applyDiff(d):buf.push(d)}
     else if(m.stream.endsWith('@aggTrade'))onTrade(d);
     else onKline(d.k)};
-  ws.onclose=()=>{if(g!==gen)return;$('st').textContent='Bağlantı koptu, yeniden bağlanıyor…';setTimeout(()=>g===gen&&start(),3000)};
+  ws.onclose=()=>{if(g!==gen)return;book=null;$('st').textContent='Bağlantı koptu, yeniden bağlanıyor… (geçmiş korunuyor)';setTimeout(()=>g===gen&&start(),3000)};
   try{
-    const k=await fetch(`https://api.binance.com/api/v3/klines?symbol=${sym}&interval=1m&limit=60`).then(r=>r.json());
+    const k=await fetch(`https://api.binance.com/api/v3/klines?symbol=${sym}&interval=1m&limit=130`).then(r=>r.json());
     if(g!==gen)return;kl=k.map(x=>({t:x[0],o:+x[1],h:+x[2],l:+x[3],c:+x[4]}));
     const snap=await fetch(`https://api.binance.com/api/v3/depth?symbol=${sym}&limit=5000`).then(r=>r.json());
     if(g!==gen)return;
@@ -84,7 +95,7 @@ function applyDiff(d){if(d.u<=snapId)return;
   for(const [p,q] of d.b){const P=+p,Q=+q;Q?book.b.set(P,Q):book.b.delete(P)}
   for(const [p,q] of d.a){const P=+p,Q=+q;Q?book.a.set(P,Q):book.a.delete(P)}}
 function onKline(k){const c={t:k.t,o:+k.o,h:+k.h,l:+k.l,c:+k.c};const last=kl[kl.length-1];
-  if(last&&last.t===c.t)kl[kl.length-1]=c;else{kl.push(c);if(kl.length>90)kl.shift()}}
+  if(last&&last.t===c.t)kl[kl.length-1]=c;else if(!last||c.t>last.t){kl.push(c);if(kl.length>140)kl.shift()}}
 function onTrade(d){const p=+d.p,v=p*+d.q,t=d.T,buy=!d.m;
   const key=Math.floor(t/COL_MS)*COL_MS+'|'+(buy?1:0)+'|'+Math.round(p/CFG[sym].tick);
   const o=curTr[key]||(curTr[key]={t:Math.floor(t/COL_MS)*COL_MS+COL_MS/2,p:0,v:0,buy});o.p=(o.p*o.v+p*v)/(o.v+v);o.v+=v;
@@ -93,9 +104,11 @@ function bucketBook(lo,hi){const tk=CFG[sym].tick,m=new Map();
   for(const [side,mp] of [['b',book.b],['a',book.a]])for(const [p,q] of mp){if(p<lo||p>hi)continue;const k=Math.round(p/tk);const o=m.get(k)||{b:0,a:0};o[side]+=p*q;m.set(k,o)}
   return m}
 setInterval(()=>{if(!book||!kl.length)return;const last=kl[kl.length-1].c;
-  cols.push({t:Math.floor(Date.now()/COL_MS)*COL_MS,m:bucketBook(last*0.97,last*1.03)});
-  const keep=Date.now()-65*60000;while(cols.length&&cols[0].t<keep)cols.shift();
-  for(const k in curTr){if(curTr[k].t<Date.now()-65*60000)delete curTr[k]}
+  // Sütun: o anki defterin en yoğun 70 fiyat kovası (k=kova, v=$ toplam)
+  const m=[...bucketBook(last*0.97,last*1.03)].map(([k,o])=>[k,Math.round(o.b+o.a)]).sort((a,b)=>b[1]-a[1]).slice(0,70);
+  cols.push({t:Math.floor(Date.now()/COL_MS)*COL_MS,k:m.map(x=>x[0]),v:m.map(x=>x[1])});
+  const keep=Date.now()-KEEP_MS;while(cols.length&&cols[0].t<keep)cols.shift();
+  for(const k in curTr){if(curTr[k].t<keep)delete curTr[k]}
 },COL_MS);
 function heat(x){x=Math.max(0,Math.min(1,x));const st=[[7,9,13],[20,40,110],[0,170,220],[250,220,60],[255,255,255]];
   const f=x*(st.length-1),i=Math.min(st.length-2,Math.floor(f)),r=f-i,a=st[i],b=st[i+1];
@@ -110,9 +123,9 @@ function draw(){requestAnimationFrame(draw);
   const pad=(hi-lo)*0.25+CFG[sym].tick*5;lo-=pad;hi+=pad;
   const X=t=>PW*(t-t0)/(t1-t0),Y=p=>H*(hi-p)/(hi-lo),tk=CFG[sym].tick,bh=Math.max(1,H*tk/(hi-lo));
   // heatmap
-  let vals=[];for(const c of cols)if(c.t>=t0)for(const [k,o] of c.m){const p=k*tk;if(p>lo&&p<hi)vals.push(o.b+o.a)}
+  let vals=[];for(const c of cols)if(c.t>=t0)for(let i=0;i<c.k.length;i++){const p=c.k[i]*tk;if(p>lo&&p<hi)vals.push(c.v[i])}
   vals.sort((a,b)=>a-b);const ref=vals.length?vals[Math.floor(vals.length*0.985)]||1:1;const cw=Math.max(1,PW*COL_MS/(t1-t0))+0.5;
-  for(const c of cols){if(c.t<t0)continue;const x=X(c.t);for(const [k,o] of c.m){const p=k*tk;if(p<lo||p>hi)continue;const v=(o.b+o.a)/ref;if(v<0.06)continue;
+  for(const c of cols){if(c.t<t0)continue;const x=X(c.t);for(let i=0;i<c.k.length;i++){const p=c.k[i]*tk;if(p<lo||p>hi)continue;const v=c.v[i]/ref;if(v<0.06)continue;
     ctx.fillStyle=heat(Math.sqrt(v));ctx.fillRect(x,Y(p)-bh/2,cw,bh)}}
   // candles
   const cwid=Math.max(2,PW*60000/(t1-t0)*0.6);
