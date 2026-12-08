@@ -4,6 +4,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Canlı Emir Defteri</title>
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#07090d">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
 <style>
 :root{--bg:#07090d;--panel:#0f141b;--ink:#e6edf3;--dim:#7d8896;--buy:#16e08a;--sell:#ff4d5e;--line:#1c2430}
 *{box-sizing:border-box;min-width:0}
@@ -139,6 +145,7 @@ setInterval(()=>{if(!kl.length)return;const last=kl[kl.length-1].c;$('px').textC
 document.querySelectorAll('[data-s]').forEach(b=>b.onclick=()=>{document.querySelectorAll('[data-s]').forEach(x=>x.classList.toggle('on',x===b));sym=b.dataset.s;start()});
 document.querySelectorAll('[data-w]').forEach(b=>b.onclick=()=>{document.querySelectorAll('[data-w]').forEach(x=>x.classList.toggle('on',x===b));winMin=+b.dataset.w});
 start();draw();
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
 }
 </script>
 </body>
