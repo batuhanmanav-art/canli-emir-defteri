@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Canlı Emir Defteri</title>
+<style>
+:root{--bg:#07090d;--panel:#0f141b;--ink:#e6edf3;--dim:#7d8896;--buy:#16e08a;--sell:#ff4d5e;--line:#1c2430}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.4 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;overflow-x:clip}
+header{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;padding:10px 12px;border-bottom:1px solid var(--line)}
+.tabs,.win{display:flex;gap:4px}
+button{font:inherit;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:8px 12px;min-height:36px;cursor:pointer}
+button.on{background:#1f6feb;border-color:#1f6feb}
+#px{font-size:22px;font-weight:700;font-variant-numeric:tabular-nums}
+.stat{color:var(--dim);font-variant-numeric:tabular-nums;white-space:nowrap}
+.stat b{color:var(--ink)}
+#st{margin-left:auto;font-size:12px;color:var(--dim)}
+#wrap{position:relative;height:calc(100vh - 150px);min-height:380px}
+canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+#legend{display:flex;flex-wrap:wrap;gap:6px 14px;padding:8px 12px;color:var(--dim);font-size:12px;border-top:1px solid var(--line)}
+.dot{display:inline-block;width:10px;height:10px;border-radius:50%;vertical-align:-1px;margin-right:4px}
+#walls{padding:6px 12px 12px;font-size:12px;color:var(--dim);font-variant-numeric:tabular-nums}
+#walls span{white-space:nowrap;margin-right:12px}
+@media(max-width:600px){#px{font-size:18px}#wrap{height:calc(100vh - 200px)}header{padding:8px}}
+</style>
+</head>
+<body>
+<header>
+  <div class="tabs"><button data-s="BTCUSDT" class="on">BTC</button><button data-s="ETHUSDT">ETH</button></div>
+  <div id="px">–</div>
+  <div class="stat">1 dk delta <b id="dl">–</b></div>
+  <div class="stat">Alıcı % (1 dk) <b id="bp">–</b></div>
+  <div class="win"><button data-w="15">15 dk</button><button data-w="30" class="on">30 dk</button><button data-w="60">60 dk</button></div>
+  <div id="st">Bağlanıyor…</div>
+</header>
+<div id="wrap"><canvas id="cv"></canvas></div>
+<div id="legend">
+  <span>Arka plan: bekleyen emirler (parlak = büyük)</span>
+  <span><span class="dot" style="background:var(--buy)"></span>Gerçekleşen alış</span>
+  <span><span class="dot" style="background:var(--sell)"></span>Gerçekleşen satış</span>
+  <span>Sağ kenar: anlık defter (camgöbeği alış, turuncu satış)</span>
+  <span>Isı haritası sayfa açıldığı andan itibaren birikir · Binance spot · tavsiye değildir</span>
+</div>
+<div id="walls"></div>
+<script>
+{
+const CFG={BTCUSDT:{tick:10,big:50000,dec:1},ETHUSDT:{tick:0.5,big:25000,dec:2}};
+const COL_MS=5000;
+let sym='BTCUSDT',winMin=30,ws=null,book=null,buf=[],snapId=0,kl=[],cols=[],trades=[],curTr={},gen=0;
+const cv=document.getElementById('cv'),ctx=cv.getContext('2d');
+const $=id=>document.getElementById(id);
+const fmt=(p)=>p.toLocaleString('tr-TR',{minimumFractionDigits:CFG[sym].dec,maximumFractionDigits:CFG[sym].dec});
+const usd=v=>v>=1e6?(v/1e6).toFixed(1)+'M $':Math.round(v/1e3)+'K $';
+
+async function start(){
+  const g=++gen;if(ws){ws.onclose=null;ws.close()}
+  book=null;buf=[];cols=[];trades=[];curTr={};kl=[];
+  $('st').textContent='Bağlanıyor…';
+  const s=sym.toLowerCase();
+  ws=new WebSocket(`wss://stream.binance.com:9443/stream?streams=${s}@depth@100ms/${s}@aggTrade/${s}@kline_1m`);
+  ws.onmessage=e=>{if(g!==gen)return;const m=JSON.parse(e.data),d=m.data;
+    if(m.stream.endsWith('@depth@100ms')){book?applyDiff(d):buf.push(d)}
+    else if(m.stream.endsWith('@aggTrade'))onTrade(d);
+    else onKline(d.k)};
+  ws.onclose=()=>{if(g!==gen)return;$('st').textContent='Bağlantı koptu, yeniden bağlanıyor…';setTimeout(()=>g===gen&&start(),3000)};
+  try{
+    const k=await fetch(`https://api.binance.com/api/v3/klines?symbol=${sym}&interval=1m&limit=60`).then(r=>r.json());
+    if(g!==gen)return;kl=k.map(x=>({t:x[0],o:+x[1],h:+x[2],l:+x[3],c:+x[4]}));
+    const snap=await fetch(`https://api.binance.com/api/v3/depth?symbol=${sym}&limit=5000`).then(r=>r.json());
+    if(g!==gen)return;
+    book={b:new Map(snap.bids.map(([p,q])=>[+p,+q])),a:new Map(snap.asks.map(([p,q])=>[+p,+q]))};snapId=snap.lastUpdateId;
+    for(const d of buf)applyDiff(d);buf=[];
+    $('st').textContent='Canlı';
+  }catch(err){$('st').textContent='Veri alınamadı: '+err.message}
+}
+function applyDiff(d){if(d.u<=snapId)return;
+  for(const [p,q] of d.b){const P=+p,Q=+q;Q?book.b.set(P,Q):book.b.delete(P)}
+  for(const [p,q] of d.a){const P=+p,Q=+q;Q?book.a.set(P,Q):book.a.delete(P)}}
+function onKline(k){const c={t:k.t,o:+k.o,h:+k.h,l:+k.l,c:+k.c};const last=kl[kl.length-1];
+  if(last&&last.t===c.t)kl[kl.length-1]=c;else{kl.push(c);if(kl.length>90)kl.shift()}}
+function onTrade(d){const p=+d.p,v=p*+d.q,t=d.T,buy=!d.m;
+  const key=Math.floor(t/COL_MS)*COL_MS+'|'+(buy?1:0)+'|'+Math.round(p/CFG[sym].tick);
+  const o=curTr[key]||(curTr[key]={t:Math.floor(t/COL_MS)*COL_MS+COL_MS/2,p:0,v:0,buy});o.p=(o.p*o.v+p*v)/(o.v+v);o.v+=v;
+  trades.push({t,v,buy});const cut=Date.now()-60000;while(trades.length&&trades[0].t<cut)trades.shift()}
+function bucketBook(lo,hi){const tk=CFG[sym].tick,m=new Map();
+  for(const [side,mp] of [['b',book.b],['a',book.a]])for(const [p,q] of mp){if(p<lo||p>hi)continue;const k=Math.round(p/tk);const o=m.get(k)||{b:0,a:0};o[side]+=p*q;m.set(k,o)}
+  return m}
+setInterval(()=>{if(!book||!kl.length)return;const last=kl[kl.length-1].c;
+  cols.push({t:Math.floor(Date.now()/COL_MS)*COL_MS,m:bucketBook(last*0.97,last*1.03)});
+  const keep=Date.now()-65*60000;while(cols.length&&cols[0].t<keep)cols.shift();
+  for(const k in curTr){if(curTr[k].t<Date.now()-65*60000)delete curTr[k]}
+},COL_MS);
+function heat(x){x=Math.max(0,Math.min(1,x));const st=[[7,9,13],[20,40,110],[0,170,220],[250,220,60],[255,255,255]];
+  const f=x*(st.length-1),i=Math.min(st.length-2,Math.floor(f)),r=f-i,a=st[i],b=st[i+1];
+  return `rgb(${a.map((v,j)=>Math.round(v+(b[j]-v)*r)).join(',')})`}
+function draw(){requestAnimationFrame(draw);
+  const dpr=devicePixelRatio||1,W=cv.clientWidth,H=cv.clientHeight;if(!W)return;
+  if(cv.width!==W*dpr||cv.height!==H*dpr){cv.width=W*dpr;cv.height=H*dpr}
+  ctx.setTransform(dpr,0,0,dpr,0,0);ctx.fillStyle='#07090d';ctx.fillRect(0,0,W,H);
+  if(!kl.length)return;
+  const LAD=Math.min(90,W*0.16),AX=56,PW=W-LAD-AX,now=Date.now(),t1=now+60000,t0=now-winMin*60000;
+  const vis=kl.filter(k=>k.t+60000>=t0);let lo=Math.min(...vis.map(k=>k.l)),hi=Math.max(...vis.map(k=>k.h));
+  const pad=(hi-lo)*0.25+CFG[sym].tick*5;lo-=pad;hi+=pad;
+  const X=t=>PW*(t-t0)/(t1-t0),Y=p=>H*(hi-p)/(hi-lo),tk=CFG[sym].tick,bh=Math.max(1,H*tk/(hi-lo));
+  // heatmap
+  let vals=[];for(const c of cols)if(c.t>=t0)for(const [k,o] of c.m){const p=k*tk;if(p>lo&&p<hi)vals.push(o.b+o.a)}
+  vals.sort((a,b)=>a-b);const ref=vals.length?vals[Math.floor(vals.length*0.985)]||1:1;const cw=Math.max(1,PW*COL_MS/(t1-t0))+0.5;
+  for(const c of cols){if(c.t<t0)continue;const x=X(c.t);for(const [k,o] of c.m){const p=k*tk;if(p<lo||p>hi)continue;const v=(o.b+o.a)/ref;if(v<0.06)continue;
+    ctx.fillStyle=heat(Math.sqrt(v));ctx.fillRect(x,Y(p)-bh/2,cw,bh)}}
+  // candles
+  const cwid=Math.max(2,PW*60000/(t1-t0)*0.6);
+  for(const k of vis){const x=X(k.t+30000),up=k.c>=k.o;ctx.strokeStyle=ctx.fillStyle=up?'rgba(22,224,138,.9)':'rgba(255,77,94,.9)';
+    ctx.beginPath();ctx.moveTo(x,Y(k.h));ctx.lineTo(x,Y(k.l));ctx.stroke();
+    const y1=Y(Math.max(k.o,k.c)),y2=Y(Math.min(k.o,k.c));ctx.globalAlpha=.55;ctx.fillRect(x-cwid/2,y1,cwid,Math.max(1,y2-y1));ctx.globalAlpha=1}
+  // trade bubbles
+  const big=CFG[sym].big;
+  for(const k in curTr){const o=curTr[k];if(o.t<t0||o.v<big)continue;const r=Math.min(26,3+Math.sqrt(o.v/big)*4);
+    ctx.beginPath();ctx.arc(X(o.t),Y(o.p),r,0,7);ctx.fillStyle=o.buy?'rgba(22,224,138,.45)':'rgba(255,77,94,.45)';ctx.fill();ctx.strokeStyle=o.buy?'#16e08a':'#ff4d5e';ctx.stroke()}
+  // last price line
+  const last=kl[kl.length-1].c;ctx.strokeStyle='rgba(255,255,255,.5)';ctx.setLineDash([4,4]);ctx.beginPath();ctx.moveTo(0,Y(last));ctx.lineTo(PW+LAD,Y(last));ctx.stroke();ctx.setLineDash([]);
+  // ladder (current book)
+  if(book){const m=bucketBook(lo,hi);let mx=1;for(const o of m.values())mx=Math.max(mx,o.b,o.a);
+    for(const [k,o] of m){const y=Y(k*tk);if(o.b){ctx.fillStyle='rgba(0,229,255,.75)';ctx.fillRect(PW,y-bh/2,LAD*o.b/mx,bh)}if(o.a){ctx.fillStyle='rgba(255,145,0,.75)';ctx.fillRect(PW,y-bh/2,LAD*o.a/mx,bh)}}}
+  // axis
+  ctx.fillStyle='#0f141b';ctx.fillRect(PW+LAD,0,AX,H);ctx.fillStyle='#7d8896';ctx.font='11px system-ui';ctx.textAlign='left';
+  const step=niceStep((hi-lo)/8);for(let p=Math.ceil(lo/step)*step;p<hi;p+=step){ctx.fillText(fmt(p),PW+LAD+4,Y(p)+4)}
+  ctx.fillStyle='#fff';ctx.fillRect(PW+LAD,Y(last)-9,AX,18);ctx.fillStyle='#000';ctx.fillText(fmt(last),PW+LAD+4,Y(last)+4);
+  ctx.fillStyle='#7d8896';ctx.textAlign='center';for(let t=Math.ceil(t0/300000)*300000;t<t1;t+=300000){ctx.fillText(new Date(t).toLocaleTimeString('tr-TR',{hour:'2-digit',minute:'2-digit'}),X(t),H-6)}
+}
+function niceStep(r){const e=Math.pow(10,Math.floor(Math.log10(r))),f=r/e;return (f<1.5?1:f<3?2:f<7?5:10)*e}
+setInterval(()=>{if(!kl.length)return;const last=kl[kl.length-1].c;$('px').textContent=fmt(last);
+  let b=0,s=0;for(const t of trades)t.buy?b+=t.v:s+=t.v;const d=b-s;$('dl').textContent=(d>=0?'+':'–')+usd(Math.abs(d));$('dl').style.color=d>=0?'#16e08a':'#ff4d5e';
+  $('bp').textContent=b+s?Math.round(100*b/(b+s))+'%':'–';
+  if(book){const m=bucketBook(last*0.98,last*1.02),bw=[],aw=[];for(const [k,o] of m){if(o.b)bw.push([k*CFG[sym].tick,o.b]);if(o.a)aw.push([k*CFG[sym].tick,o.a])}
+    const top=a=>a.sort((x,y)=>y[1]-x[1]).slice(0,3).map(([p,v])=>`<span>${fmt(p)} · ${usd(v)}</span>`).join('');
+    $('walls').innerHTML=`<div>En büyük satış duvarları (±%2): ${top(aw)}</div><div>En büyük alış duvarları (±%2): ${top(bw)}</div>`}
+},1000);
+document.querySelectorAll('[data-s]').forEach(b=>b.onclick=()=>{document.querySelectorAll('[data-s]').forEach(x=>x.classList.toggle('on',x===b));sym=b.dataset.s;start()});
+document.querySelectorAll('[data-w]').forEach(b=>b.onclick=()=>{document.querySelectorAll('[data-w]').forEach(x=>x.classList.toggle('on',x===b));winMin=+b.dataset.w});
+start();draw();
+}
+</script>
+</body>
+</html>
