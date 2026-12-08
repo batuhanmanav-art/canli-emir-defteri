@@ -42,6 +42,8 @@ canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
   <div class="stat">1 dk delta <b id="dl">–</b></div>
   <div class="stat">Alıcı % <b id="bp">–</b></div>
   <div class="grp"><button data-w="15">15 dk</button><button data-w="30" class="on">30 dk</button><button data-w="60">1 sa</button><button data-w="120">2 sa</button><button data-w="360">6 sa</button></div>
+  <button id="liqBtn" class="on">Likidasyon</button>
+  <div class="stat">Likidasyon 5 dk <b id="lq">–</b></div>
   <button id="live" hidden>Canlıya dön ▸</button>
   <div id="st">Bağlanıyor…</div>
 </header>
@@ -50,9 +52,12 @@ canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
     <span><span class="dot" style="background:var(--buy)"></span>Gerçekleşen alış</span>
   <span><span class="dot" style="background:var(--sell)"></span>Gerçekleşen satış</span>
   <span>Sağ kenar: anlık defter (camgöbeği alış, turuncu satış)</span>
+  <span><span class="dot" style="background:#b388ff;border-radius:2px"></span>Tahmini short likidasyon bölgesi / gerçekleşen short likidasyonu ◆</span>
+  <span><span class="dot" style="background:#ffd54f;border-radius:2px"></span>Tahmini long likidasyon bölgesi / gerçekleşen long likidasyonu ◆</span>
   <span>Baloncuklar son 2 saat telefonda saklanır · Binance spot · tavsiye değildir</span>
 </div>
 <div id="walls"></div>
+<div id="liqs" style="padding:0 12px 12px;font-size:12px;color:var(--dim);font-variant-numeric:tabular-nums"></div>
 <script>
 {
 const CFG={BTCUSDT:{tick:10,big:50000,dec:1},ETHUSDT:{tick:0.5,big:25000,dec:2}};
@@ -67,15 +72,55 @@ const hhmm=t=>new Date(t).toLocaleTimeString('tr-TR',{hour:'2-digit',minute:'2-d
 // ---- geçmiş: sembol başına bellekte + cihazda (2 sa) + sunucudan (12 sa) ----
 const ST={};
 function loadSt(s){if(ST[s])return ST[s];const o={curTr:{}};
-  try{const r=JSON.parse(localStorage.getItem(LS+s)||'null');if(r){const cut=Date.now()-LOCAL_MS;for(const t of r.tr||[])if(t[0]>=cut)addTr(o.curTr,t)}}catch(e){}
+  try{const r=JSON.parse(localStorage.getItem(LS+s)||'null');if(r){const cut=Date.now()-LOCAL_MS;for(const t of r.tr||[])if(t[0]>=cut)addTr(o.curTr,t);const lm=liqDone[s]||(liqDone[s]={});for(const a of r.lq||[])if(a.t>=cut)lm[a.t+'|'+(a.long?1:0)]=a}}catch(e){}
   return ST[s]=o}
 function addTr(m,t){const k=t[0]+'|'+t[3]+'|'+t[1];if(m[k])return;for(const x in m){const o=m[x];if(o.t===t[0]&&o.buy===!!t[3]&&x.includes('|L')&&Math.abs(o.p-t[1])<o.p*0.0005)return}m[k]={t:t[0],p:t[1],v:t[2],buy:!!t[3]}}
 function saveSt(){for(const s in ST){const o=ST[s],cut=Date.now()-LOCAL_MS;try{
   const tr=Object.values(o.curTr).filter(t=>t.t>=cut&&t.v>=CFG[s].big*0.5).map(t=>[t.t,+t.p.toFixed(CFG[s].dec),Math.round(t.v),t.buy?1:0]);
-  localStorage.setItem(LS+s,JSON.stringify({tr}))}catch(e){}}}
+  localStorage.setItem(LS+s,JSON.stringify({tr,lq:Object.values(liqDone[s]||{}).filter(a=>a.t>=cut)}))}catch(e){}}}
 let wsState='Bağlanıyor…';function updSt(){$('st').textContent=wsState}
 setInterval(saveSt,15000);addEventListener('pagehide',saveSt);
-document.addEventListener('visibilitychange',()=>{if(document.hidden)saveSt();else if(!ws||ws.readyState>1)start()});
+document.addEventListener('visibilitychange',()=>{if(document.hidden)saveSt();else{if(!ws||ws.readyState>1)start();if(!lws||lws.readyState>1)startLiqWs()}});
+
+// ---- likidasyon: tahmini harita (OI + kaldıraç dağılımı) ve gerçekleşenler ----
+const LEV=[[10,.30],[25,.30],[50,.25],[100,.15]];
+let liqOn=true,liqMap={},liqDone={},lws=null,lgen=0;
+async function loadLiqMap(s){try{
+  const F='https://fapi.binance.com';
+  const [k,oi,ls]=await Promise.all([`${F}/fapi/v1/klines?symbol=${s}&interval=15m&limit=480`,`${F}/futures/data/openInterestHist?symbol=${s}&period=15m&limit=480`,`${F}/futures/data/globalLongShortAccountRatio?symbol=${s}&period=15m&limit=480`].map(u=>fetch(u).then(r=>r.json())));
+  const price=+k[k.length-1][4],bucket=price*0.0025,idx=new Map(k.map((x,i)=>[x[0],i])),lsm=new Map(ls.map(x=>[x.timestamp,+x.longShortRatio]));
+  const rows=oi.map(x=>[x.timestamp,+x.sumOpenInterestValue]).sort((a,b)=>a[0]-b[0]);
+  // sonraki mumların en düşük/en yüksek değerleri (geçilen seviyeler silinir)
+  const minAfter=new Array(k.length+1).fill(Infinity),maxAfter=new Array(k.length+1).fill(-Infinity);
+  for(let i=k.length-1;i>=0;i--){minAfter[i]=Math.min(minAfter[i+1],+k[i][3]);maxAfter[i]=Math.max(maxAfter[i+1],+k[i][2])}
+  const L=new Map(),S=new Map();let prev=null;
+  for(const [ts,val] of rows){if(prev===null){prev=val;continue}const d=val-prev;
+    if(d<=0){const f=prev?val/prev:1;for(const m of [L,S])for(const [b,v] of m)m.set(b,v*f);prev=val;continue}
+    prev=val;let i=idx.get(ts);if(i===undefined)i=idx.get(ts-900000);if(i===undefined)continue;
+    const p=+k[i][4],r=lsm.get(ts)||lsm.get(ts-900000)||1,lsh=r/(1+r),lo=i+1<k.length?minAfter[i+1]:p,hi=i+1<k.length?maxAfter[i+1]:p;
+    for(const [lev,w] of LEV){const lp=p*(1-1/lev),sp=p*(1+1/lev);
+      if(lo>lp){const b=Math.round(lp/bucket);L.set(b,(L.get(b)||0)+d*lsh*w)}
+      if(hi<sp){const b=Math.round(sp/bucket);S.set(b,(S.get(b)||0)+d*(1-lsh)*w)}}}
+  const rng=price*0.10;
+  const below=[...L].map(([b,v])=>[b*bucket,v]).filter(([p])=>p<price&&p>price-rng).sort((a,b)=>b[1]-a[1]).slice(0,5);
+  const above=[...S].map(([b,v])=>[b*bucket,v]).filter(([p])=>p>price&&p<price+rng).sort((a,b)=>b[1]-a[1]).slice(0,5);
+  liqMap[s]={below,above,bucket,t:Date.now()};
+  }catch(e){liqMap[s]={below:[],above:[],bucket:0,t:Date.now(),err:1}}
+  if(s===sym)liqText()}
+function liqText(){const m=liqMap[sym];if(!m||!kl.length){$('liqs').textContent='';return}const last=kl[kl.length-1].c;
+  if(m.err){$('liqs').textContent='Likidasyon haritası alınamadı';return}
+  const f=([p,v])=>`<span style="white-space:nowrap;margin-right:12px">${fmt(p)} (%${((p-last)/last*100).toFixed(1).replace('.',',')}) · ~${usd(v)}</span>`;
+  $('liqs').innerHTML=`<div>Tahmini short likidasyonları (yukarıda): ${[...m.above].sort((a,b)=>a[0]-b[0]).map(f).join('')||'–'}</div><div>Tahmini long likidasyonları (aşağıda): ${[...m.below].sort((a,b)=>b[0]-a[0]).map(f).join('')||'–'}</div>`}
+function startLiqWs(){const g=++lgen;if(lws){lws.onclose=null;lws.close()}
+  lws=new WebSocket(`wss://fstream.binance.com/ws/${sym.toLowerCase()}@forceOrder`);
+  lws.onmessage=e=>{if(g!==lgen)return;const o=JSON.parse(e.data).o;const p=+o.ap||+o.p,v=p*+o.z||p*+o.q,t=o.T,longLiq=o.S==='SELL';
+    const t5=Math.floor(t/COL_MS)*COL_MS+COL_MS/2,key=t5+'|'+(longLiq?1:0),m=liqDone[sym]||(liqDone[sym]={});
+    const a=m[key]||(m[key]={t:t5,p:0,v:0,long:longLiq});a.p=(a.p*a.v+p*v)/(a.v+v);a.v+=v};
+  lws.onclose=()=>{if(g===lgen)setTimeout(()=>g===lgen&&startLiqWs(),3000)}}
+setInterval(()=>loadLiqMap(sym),5*60000);
+setInterval(()=>{const m=liqDone[sym]||{},cut=Date.now()-300000;let L=0,S=0;for(const k in m){const a=m[k];if(a.t>=cut)a.long?L+=a.v:S+=a.v}
+  $('lq').innerHTML=`<span style="color:#ffd54f">L ${L?usd(L):'0'}</span> · <span style="color:#b388ff">S ${S?usd(S):'0'}</span>`;liqText()},2000);
+$('liqBtn').onclick=()=>{liqOn=!liqOn;$('liqBtn').classList.toggle('on',liqOn)};
 
 // ---- canlı bağlantı ----
 function mergeKl(add){const m=new Map(kl.map(k=>[k.t,k]));for(const k of add)m.set(k.t,k);kl=[...m.values()].sort((a,b)=>a.t-b.t);while(kl.length>1000)kl.shift()}
@@ -139,8 +184,17 @@ function draw(){requestAnimationFrame(draw);
   const t1=now+sp*RIGHT-offset,t0=t1-sp*(1+RIGHT);
   const vis=kl.filter(k=>k.t+60000>=t0&&k.t<=t1);if(!vis.length)return;
   let lo=Math.min(...vis.map(k=>k.l)),hi=Math.max(...vis.map(k=>k.h));
-  const pad=(hi-lo)*0.2+CFG[sym].tick*5;lo-=pad;hi+=pad;
+  const lm=liqMap[sym];if(liqOn&&lm&&!offset){const lastP=kl[kl.length-1].c;
+    const na=lm.above.filter(x=>x[0]<lastP*1.03).sort((a,b)=>a[0]-b[0])[0],nb=lm.below.filter(x=>x[0]>lastP*0.97).sort((a,b)=>b[0]-a[0])[0];
+    if(na)hi=Math.max(hi,na[0]+lm.bucket);if(nb)lo=Math.min(lo,nb[0]-lm.bucket)}
+  const pad=(hi-lo)*0.08+CFG[sym].tick*5;lo-=pad;hi+=pad;
   const X=t=>PW*(t-t0)/(t1-t0),Y=p=>H*(hi-p)/(hi-lo),tk=CFG[sym].tick,bh=Math.max(1,H*tk/(hi-lo));
+  // tahmini likidasyon bantları
+  if(liqOn&&lm&&lm.bucket){const all=[...lm.above.map(x=>[...x,0]),...lm.below.map(x=>[...x,1])];const mx=Math.max(1,...all.map(x=>x[1]));
+    ctx.font='11px system-ui';ctx.textAlign='left';
+    for(const [p,v,isL] of all){const y1=Y(p+lm.bucket/2),y2=Y(p-lm.bucket/2);if(y2<0||y1>H)continue;const a=0.10+0.30*v/mx;
+      ctx.fillStyle=isL?`rgba(255,213,79,${a})`:`rgba(179,136,255,${a})`;ctx.fillRect(0,y1,PW,Math.max(2,y2-y1));
+      ctx.fillStyle=isL?'#ffd54f':'#b388ff';ctx.fillText(`${isL?'Long':'Short'} likid. ~${usd(v)}`,6,Math.max(12,Math.min(H-4,(y1+y2)/2+4)))}}
   // mumlar
   const cwid=Math.max(1,PW*60000/(t1-t0)*0.6);ctx.lineWidth=1;
   for(const k of vis){const x=X(k.t+30000);if(x>PW)continue;const up=k.c>=k.o;ctx.strokeStyle=ctx.fillStyle=up?'#16e08a':'#ff4d5e';ctx.lineWidth=1.5;
@@ -150,6 +204,10 @@ function draw(){requestAnimationFrame(draw);
   const big=CFG[sym].big;
   for(const k in curTr){const o=curTr[k];if(o.t<t0||o.t>t1||o.v<big)continue;const x=X(o.t);if(x>PW)continue;const r=Math.min(26,3+Math.sqrt(o.v/big)*4);
     ctx.beginPath();ctx.arc(x,Y(o.p),r,0,7);ctx.fillStyle=o.buy?'rgba(22,224,138,.45)':'rgba(255,77,94,.45)';ctx.fill();ctx.strokeStyle=o.buy?'#16e08a':'#ff4d5e';ctx.stroke()}
+  // gerçekleşen likidasyonlar (◆)
+  if(liqOn){const m=liqDone[sym]||{};for(const k in m){const a=m[k];if(a.t<t0||a.t>t1||a.v<CFG[sym].big*0.2)continue;const x=X(a.t);if(x>PW)continue;
+    const r=Math.min(18,4+Math.sqrt(a.v/CFG[sym].big)*4),y=Y(a.p);ctx.beginPath();ctx.moveTo(x,y-r);ctx.lineTo(x+r,y);ctx.lineTo(x,y+r);ctx.lineTo(x-r,y);ctx.closePath();
+    ctx.fillStyle=a.long?'rgba(255,213,79,.85)':'rgba(179,136,255,.85)';ctx.fill();ctx.strokeStyle='#000';ctx.stroke()}}
   // şimdi çizgisi ve son fiyat
   const last=kl[kl.length-1].c,xn=X(now);
   if(xn>0&&xn<PW){ctx.strokeStyle='rgba(255,255,255,.12)';ctx.beginPath();ctx.moveTo(xn,0);ctx.lineTo(xn,H);ctx.stroke()}
@@ -173,10 +231,10 @@ setInterval(()=>{if(!kl.length)return;const last=kl[kl.length-1].c;$('px').textC
     const top=a=>a.sort((x,y)=>y[1]-x[1]).slice(0,3).map(([p,v])=>`<span>${fmt(p)} · ${usd(v)}</span>`).join('');
     $('walls').innerHTML=`<div>En büyük satış duvarları (±%2): ${top(aw)}</div><div>En büyük alış duvarları (±%2): ${top(bw)}</div>`}
 },1000);
-document.querySelectorAll('[data-s]').forEach(b=>b.onclick=()=>{document.querySelectorAll('[data-s]').forEach(x=>x.classList.toggle('on',x===b));sym=b.dataset.s;kl=[];offset=0;$('live').hidden=true;start()});
+document.querySelectorAll('[data-s]').forEach(b=>b.onclick=()=>{document.querySelectorAll('[data-s]').forEach(x=>x.classList.toggle('on',x===b));sym=b.dataset.s;kl=[];offset=0;$('live').hidden=true;start();startLiqWs();loadSt(sym);if(!liqMap[sym]||Date.now()-liqMap[sym].t>300000)loadLiqMap(sym);else liqText()});
 document.querySelectorAll('[data-w]').forEach(b=>b.onclick=()=>setWin(+b.dataset.w));
 $('live').onclick=()=>setOffset(0);
-start();draw();
+start();startLiqWs();loadLiqMap(sym);draw();
 if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
 }
 </script>
