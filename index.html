@@ -60,7 +60,7 @@ canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
   <span>Sağ kenar: anlık defter (camgöbeği alış, turuncu satış)</span>
   <span><span class="dot" style="background:#b388ff;border-radius:2px"></span>Tahmini short likidasyon bölgesi / gerçekleşen short likidasyonu ◆</span>
   <span><span class="dot" style="background:#ffd54f;border-radius:2px"></span>Tahmini long likidasyon bölgesi / gerçekleşen long likidasyonu ◆</span>
-  <span>Mavi koni: look-ahead sektörü (mevcut hız+ivmeyle 3/5/10 dk içinde gidebileceği alan), turuncuya döner = önünde engel (🧱 duvar, 🧲 likidasyon, 🎯 stop kümesi). Sol üst: ROT göstergesi</span>
+  <span>Mavi koni: look-ahead sektörü (mevcut hız+ivmeyle 3/5/10/30/60 dk içinde gidebileceği alan), turuncuya döner = önünde engel (🧱 duvar, 🧲 likidasyon, 🎯 stop kümesi). Sol üst: ROT göstergesi</span>
   <span>Baloncuklar son 2 saat telefonda saklanır · Binance Vadeli (USDT-M) · tavsiye değildir</span>
 </div>
 <div id="walls"></div>
@@ -137,7 +137,7 @@ $('liqBtn').onclick=()=>{liqOn=!liqOn;$('liqBtn').classList.toggle('on',liqOn)};
 // ---- pruva, Rate of Turn (ROT) ve look-ahead sektörü (gemideki ECDIS look-ahead fikri) ----
 // Pruva: fiyatın şu anki gidiş yönü (0° yatay, +90° dik yukarı). ROT: pruvanın dakikadaki değişimi.
 // Sektör: mevcut hız ve ivmeyle önümüzdeki 3/5/10 dakikada fiyatın ulaşabileceği alan.
-const SEK={kisa:{ad:'Kısa',dk:3,w:60},orta:{ad:'Orta',dk:5,w:120},uzun:{ad:'Uzun',dk:10,w:300}},SEK_SIRA=['kisa','orta','uzun','kapali'];
+const SEK={kisa:{ad:'Kısa',dk:3,w:60},orta:{ad:'Orta',dk:5,w:120},uzun:{ad:'Uzun',dk:10,w:300},m30:{ad:'30 mum',dk:30,w:600},m60:{ad:'60 mum',dk:60,w:900}},SEK_SIRA=['kisa','orta','uzun','m30','m60','kapali'];
 const ROT_W=60,ROT_PRUVA=75,ROT_KARSI=45,ENGEL_PRUVA=45,LA='ed-la-',ICON={duvar:'🧱',lik:'🧲',stop:'🎯'};
 let sekMod=localStorage.getItem(LA+'mod')||'orta',sesOn=localStorage.getItem(LA+'ses')==='1',secs=[],secT0=0,kin=null,laLast={},laEv=[],bannerT=0;
 try{laEv=JSON.parse(localStorage.getItem(LA+'olay')||'[]')}catch(e){}
@@ -150,7 +150,8 @@ function addSec(t,p){const s=Math.floor(t/1000);
 async function seedSecs(g){try{ // son 15 dk'nın 1 sn'lik mumları (vadelide 1 sn mum yok: spot mumları vadeli fiyat seviyesine kaydırılır)
   for(let i=0;i<40&&!secs.length&&!kl.length;i++)await new Promise(r=>setTimeout(r,250)); // vadeli fiyat seviyesini öğren
   if(g!==gen)return;
-  const r=await fetch(`https://api.binance.com/api/v3/klines?symbol=${sym}&interval=1s&limit=900`).then(r=>r.json());
+  const U=`https://api.binance.com/api/v3/klines?symbol=${sym}&interval=1s&limit=1000`,r2=await fetch(U).then(r=>r.json()),
+    r1=Array.isArray(r2)&&r2.length?await fetch(U+`&endTime=${r2[0][0]-1}&limit=800`).then(r=>r.json()).catch(()=>[]):[],r=[...(Array.isArray(r1)?r1:[]),...(Array.isArray(r2)?r2:[])];
   if(g!==gen||!Array.isArray(r)||!r.length)return;const old=secs,o0=secT0,ref=old.length?old[0]:(kl.length?kl[kl.length-1].c:0),sp=+r[r.length-1][4],f=ref&&sp?ref/sp:1;
   secs=[];secT0=0;for(const x of r)addSec(x[0],+x[4]*f);
   old.forEach((p,i)=>addSec((o0+i)*1000,p))}catch(e){}}
@@ -167,8 +168,8 @@ function calcKin(){const m=m1();if(!secs.length||!m){kin=null;return}const e=sec
   if(S){const v=slope(e,S.w),vp=slope(e-S.w/2,S.w);
     if(v!=null&&vp!=null){const acc=(v-vp)/(S.w/120),pts=[];let hi=0,lo=0;
       // hız ivmeyle en fazla 2 katına çıkabilir ya da aynı büyüklükte terse dönebilir; koni açısı = hız belirsizliği + normal oynaklık
-      const vm=2*Math.abs(v)+m;let c=0,vt=v;const dt=S.dk/20;
-      for(let i=0;i<=20;i++){const t=dt*i;if(i){vt=Math.max(-vm,Math.min(vm,v+acc*t));c=Math.max(-2,Math.min(2,c+vt*dt))}const w=0.3*Math.abs(v)*t+0.8*m*Math.sqrt(t);pts.push([t,c+w,c,c-w]);hi=Math.max(hi,c+w);lo=Math.min(lo,c-w)}
+      const vm=2*Math.abs(v)+m,cap=Math.max(2,S.dk/10);let c=0,vt=v;const dt=S.dk/20;
+      for(let i=0;i<=20;i++){const t=dt*i;if(i){vt=Math.max(-vm,Math.min(vm,v+acc*t));c=Math.max(-cap,Math.min(cap,c+vt*dt))}const w=0.3*Math.abs(v)*t+0.8*m*Math.sqrt(t);pts.push([t,c+w,c,c-w]);hi=Math.max(hi,c+w);lo=Math.min(lo,c-w)}
       Object.assign(k,{S,v,acc,sh:deg(v,vref(m,S.w)),pts,hi:k.p*(1+hi/100),lo:k.p*(1+lo/100)});k.dir=Math.abs(k.sh)>=ENGEL_PRUVA?Math.sign(k.sh):0;findObs(k)}}
   kin=k;checkLa(k)}
 function findObs(k){const C=CFG[sym],o=[],inS=p=>k.dir>0?p>k.p&&p<=k.hi:k.dir<0?p<k.p&&p>=k.lo:p>=k.lo&&p<=k.hi;
@@ -216,7 +217,7 @@ function olayText(){const L=laEv.filter(e=>e.sym===sym);
 setInterval(()=>{calcKin();if(!$('uyari').hidden&&Date.now()-bannerT>25000)$('uyari').hidden=true;
   if(kin){const r=$('rotv');r.textContent=sg(kin.rot)+'°/dk';r.style.color=Math.abs(kin.rot)<20?'':kin.rot>0?'#16e08a':'#ff4d5e'}},1000);
 setInterval(evalEv,5000);
-function sekLabel(){$('sekBtn').textContent=sekMod==='kapali'?'Sektör: kapalı':`Sektör: ${SEK[sekMod].ad} (${SEK[sekMod].dk} mum)`;$('sekBtn').classList.toggle('on',sekMod!=='kapali')}
+function sekLabel(){$('sekBtn').textContent=sekMod==='kapali'?'Sektör: kapalı':SEK[sekMod].dk>10?`Sektör: ${SEK[sekMod].ad}`:`Sektör: ${SEK[sekMod].ad} (${SEK[sekMod].dk} mum)`;$('sekBtn').classList.toggle('on',sekMod!=='kapali')}
 $('sekBtn').onclick=()=>{sekMod=SEK_SIRA[(SEK_SIRA.indexOf(sekMod)+1)%SEK_SIRA.length];localStorage.setItem(LA+'mod',sekMod);sekLabel()};
 $('sesBtn').onclick=()=>{sesOn=!sesOn;localStorage.setItem(LA+'ses',sesOn?'1':'0');$('sesBtn').textContent=sesOn?'🔔 Ses':'🔕 Ses';$('sesBtn').classList.toggle('on',sesOn);if(sesOn)beep(880)};
 $('uyari').onclick=()=>$('uyari').hidden=true;
@@ -311,7 +312,7 @@ wrap.addEventListener('wheel',e=>{e.preventDefault();if(Math.abs(e.deltaX)>Math.
 function ladW(W){return W<600?Math.round(W*0.15):Math.min(130,W*0.22)}
 function plotW(){const W=cv.clientWidth;return W-ladW(W)-56}
 // sağdaki boş alan: sektör açıkken en az sektörün 2,2 katı kadar ileri bakılır
-function fut(){const S=SEK[sekMod];return Math.max(span()*RIGHT,S?S.dk*60000*2.5:0)}
+function fut(){const S=SEK[sekMod];return Math.max(span()*RIGHT,S?S.dk*60000*(S.dk>10?1.25:2.5):0)}
 
 // ---- çizim ----
 function draw(){requestAnimationFrame(draw);
@@ -324,7 +325,8 @@ function draw(){requestAnimationFrame(draw);
   const vis=kl.filter(k=>k.t+60000>=t0&&k.t<=t1);if(!vis.length)return;
   let lo=Math.min(...vis.map(k=>k.l)),hi=Math.max(...vis.map(k=>k.h));
   const lm=liqMap[sym];
-  if(kin&&kin.pts&&!offset){hi=Math.max(hi,kin.hi);lo=Math.min(lo,kin.lo)}
+  // koni ekseni en fazla mum aralığı kadar genişletir: uzun sektörde mumlar ezilmesin
+  if(kin&&kin.pts&&!offset){const ext=Math.max(hi-lo,kl[kl.length-1].c*0.003);hi=Math.max(hi,Math.min(kin.hi,hi+ext));lo=Math.min(lo,Math.max(kin.lo,lo-ext))}
   const pad=(hi-lo)*0.08+CFG[sym].tick*5;lo-=pad;hi+=pad;
   const X=t=>PW*(t-t0)/(t1-t0),Y=p=>H*(hi-p)/(hi-lo),tk=CFG[sym].tick,bh=Math.max(1,H*tk/(hi-lo));
   // tahmini likidasyon bantları
