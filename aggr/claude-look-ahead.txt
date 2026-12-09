@@ -39,8 +39,8 @@ var hizOnce = egimler[1]
 var ivme = (hiz - hizOnce) / yarim
 var pruvaSek = Math.atan(hiz / (normalHiz * Math.sqrt(1.2 / hizPen))) * 180 / Math.PI
 
-// ROT: 2 mumluk pruvanın 2 mum önceki haline göre değişimi
-pruvaIki(4) = hazir ? Math.atan((kapanis / kapanis[1] - 1) * 100 / (normalHiz * Math.sqrt(0.6))) * 180 / Math.PI : 0
+// ROT: 3 mumluk pruvanın 2 mum önceki haline göre değişimi
+pruvaIki(4) = hazir ? Math.atan((kapanis / kapanis[2] - 1) * 50 / (normalHiz * Math.sqrt(0.5))) * 180 / Math.PI : 0
 
 // sektör (bant)
 var vmax = 2 * Math.abs(hiz) + normalHiz
@@ -73,16 +73,16 @@ var kalanDip = []
 for (let k = 0; k < dipler.length; k++) { if (dipler[k] <= ohlc.low) kalanDip.push(dipler[k]) }
 dipler = kalanDip
 
-var engel = 0
-if (yon > 0) { for (let k = 0; k < tepeler.length; k++) { let t = tepeler[k]; if (t > c0 && t <= bandUst && (!engel || t < engel)) engel = t } }
-if (yon < 0) { for (let k = 0; k < dipler.length; k++) { let t = dipler[k]; if (t < c0 && t >= bandAlt && (!engel || t > engel)) engel = t } }
-engelKayit(3) = engel
+var engelFiyat = 0
+if (yon > 0) { for (let k = 0; k < tepeler.length; k++) { let t = tepeler[k]; if (t > c0 && t <= bandUst && (!engelFiyat || t < engelFiyat)) engelFiyat = t } }
+if (yon < 0) { for (let k = 0; k < dipler.length; k++) { let t = dipler[k]; if (t < c0 && t >= bandAlt && (!engelFiyat || t > engelFiyat)) engelFiyat = t } }
+engelKayit(3) = engelFiyat
 
 // çizimler (ilk çizgi işaretler için görünmez fiyat)
 line(c0, color=transparent, title=Fiyat)
-cloudarea(bandAlt, bandUst, offset=laMesafe, positiveColor="rgba(41,121,255,0.15)", negativeColor="rgba(41,121,255,0.15)", positiveLineColor="rgba(41,121,255,0.7)", negativeLineColor="rgba(41,121,255,0.7)", title=Sektor)
+cloudarea(bandAlt, bandUst, offset=laMesafe, positiveColor="rgba(41,121,255,0.10)", negativeColor="rgba(41,121,255,0.10)", positiveLineColor="rgba(41,121,255,0.45)", negativeLineColor="rgba(41,121,255,0.45)", title=Sektor)
 line(bandOrta, offset=laMesafe, color="rgba(255,255,255,0.6)", lineStyle=2, title=Tahmin)
-line(engel ? {time: time, value: engel} : {time: time}, color="#ff4d5e", lineWidth=2, title=Engel)
+line(engelFiyat ? {time: time, value: engelFiyat} : {time: time}, color="#ff4d5e", lineWidth=2, title=Engel)
 
 // işaretler: kapanan mum için
 if (bekleyen.length) {
@@ -96,7 +96,7 @@ if (yeniBar && hazir) {
   if (Math.abs(once) >= rotOnceEsik && Math.abs(simdi) >= rotTersEsik && Math.sign(once) !== Math.sign(simdi)) {
     bekleyen.push({ time: time - bar.timeframe, position: simdi > 0 ? 'belowBar' : 'aboveBar', color: simdi > 0 ? '#16e08a' : '#e040fb', shape: simdi > 0 ? 'arrowUp' : 'arrowDown', text: 'ROT' })
   }
-  if (engelKayit[1] && engelKayit[1] !== engelKayit[2]) {
+  if (engelKayit[1] && !engelKayit[2]) {
     bekleyen.push({ time: time - bar.timeframe, position: engelKayit[1] > c0 ? 'aboveBar' : 'belowBar', color: '#ff9100', shape: 'circle', text: 'engel' })
   }
 }
