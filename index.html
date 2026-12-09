@@ -69,7 +69,7 @@ canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
 <script>
 {
 const CFG={BTCUSDT:{tick:10,big:50000,dec:1,wall:750000},ETHUSDT:{tick:0.5,big:25000,dec:2,wall:300000}};
-const COL_MS=5000,KEEP_MS=2*3600e3,LOCAL_MS=2*3600e3,LS='ed-v2-',RIGHT=0.55;
+const COL_MS=5000,KEEP_MS=2*3600e3,LOCAL_MS=2*3600e3,LS='ed-v2-',RIGHT=0.65;
 let sym='BTCUSDT',winMin=30,offset=0,ws=null,book=null,buf=[],snapId=0,kl=[],trades=[],curTr={},gen=0;
 const cv=document.getElementById('cv'),ctx=cv.getContext('2d'),wrap=document.getElementById('wrap');
 const $=id=>document.getElementById(id);
@@ -87,7 +87,7 @@ function saveSt(){for(const s in ST){const o=ST[s],cut=Date.now()-LOCAL_MS;try{
   const tr=Object.values(o.curTr).filter(t=>t.t>=cut&&t.v>=CFG[s].big*0.5).map(t=>[t.t,+t.p.toFixed(CFG[s].dec),Math.round(t.v),t.buy?1:0]);
   localStorage.setItem(LS+s,JSON.stringify({tr,lq:Object.values(liqDone[s]||{}).filter(a=>a.t>=cut)}))}catch(e){}}}
 let wsState='Bağlanıyor…';function updSt(){$('st').textContent=wsState}
-setInterval(saveSt,15000);addEventListener('pagehide',saveSt);
+setInterval(saveSt,15000);setTimeout(()=>{const h=document.getElementById('hint');if(h)h.style.display='none'},10000);addEventListener('pagehide',saveSt);
 document.addEventListener('visibilitychange',()=>{if(document.hidden)saveSt();else{if(!ws||ws.readyState>1)start();if(!lws||lws.readyState>1)startLiqWs()}});
 
 // ---- likidasyon: tahmini harita (OI + kaldıraç dağılımı) ve gerçekleşenler ----
@@ -220,9 +220,19 @@ function drawSector(X,Y,now,PW){const k=kin;if(!k||!k.pts)return;const P=c=>k.p*
   for(let i=k.pts.length-1;i>=0;i--){const [t,,,l]=k.pts[i];ctx.lineTo(X(now+t*60000),Y(P(l)))}ctx.closePath();
   ctx.fillStyle=hot?'rgba(255,145,0,.16)':'rgba(41,121,255,.14)';ctx.fill();ctx.strokeStyle=hot?'rgba(255,145,0,.7)':'rgba(41,121,255,.6)';ctx.lineWidth=1;ctx.stroke();
   ctx.setLineDash([5,4]);ctx.beginPath();k.pts.forEach(([t,,c],i)=>{const x=X(now+t*60000),y=Y(P(c));i?ctx.lineTo(x,y):ctx.moveTo(x,y)});ctx.strokeStyle='rgba(255,255,255,.7)';ctx.stroke();ctx.setLineDash([]);
-  const xe=X(now+k.S.dk*60000);ctx.font='11px system-ui';
-  for(const o of k.obs){const y=Y(o.p),col=o.col||(o.tip==='duvar'?'#ff9100':'#ff4d5e');ctx.strokeStyle=col;ctx.lineWidth=2;
-    ctx.beginPath();ctx.moveTo(X(now),y);ctx.lineTo(Math.min(xe,PW),y);ctx.stroke();ctx.fillStyle=col;ctx.textAlign='right';ctx.fillText(`${ICON[o.tip]} ${o.tip==='stop'?o.ad.split(' (')[0]:o.tip==='duvar'?'duvar':'likid.'}${o.v?' '+usd(o.v):''}`,Math.min(xe,PW)-3,y-4)}
+  const xe=Math.min(X(now+k.S.dk*60000),PW),x0=X(now);ctx.font='11px system-ui';
+  const grp=[];for(const o of [...k.obs].sort((a,b)=>a.p-b.p)){const g=grp[grp.length-1];
+    if(g&&g.tip===o.tip&&Math.abs(Y(o.p)-Y(g.p2))<14){g.p2=o.p;g.n++;g.v=(g.v||0)+(o.v||0)}else grp.push({...o,p1:o.p,p2:o.p,n:1})}
+  for(const g of grp){const col=g.col||(g.tip==='duvar'?'#ff9100':'#ff4d5e');ctx.strokeStyle=col;ctx.lineWidth=2;
+    for(const p of [g.p1,g.p2]){const y=Y(p);ctx.beginPath();ctx.moveTo(x0,y);ctx.lineTo(xe,y);ctx.stroke()}
+    g.y=(Y(g.p1)+Y(g.p2))/2;g.col=col;
+    g.txt=`${ICON[g.tip]} ${g.tip==='duvar'?(g.n>1?g.n+' duvar':'duvar'):g.tip==='lik'?'likid.':(g.n>1?g.n+' '+g.ad.split(' (')[0]:g.ad.split(' (')[0])}${g.v?' '+usd(g.v):''} ${g.n>1?fmt(g.p1)+'–'+fmt(g.p2):fmt(g.p1)}`}
+  // etiketler sektörün sağına, en az 15 px arayla
+  grp.sort((a,b)=>a.y-b.y);let yl=-1e9;for(const g of grp){g.ly=Math.max(g.y,yl+15);yl=g.ly}
+  const wmax=Math.max(0,...grp.map(g=>ctx.measureText(g.txt).width)),right=xe+6+wmax<=PW-2,lx=right?xe+6:Math.max(2,x0-6-wmax);
+  for(const g of grp){ctx.fillStyle='rgba(7,9,13,.8)';ctx.fillRect(lx-2,g.ly-10,ctx.measureText(g.txt).width+4,14);
+    ctx.strokeStyle=g.col;ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(right?xe:x0,g.y);ctx.lineTo(right?lx-2:lx+ctx.measureText(g.txt).width+2,g.ly-3);ctx.stroke();
+    ctx.fillStyle=g.col;ctx.textAlign='left';ctx.fillText(g.txt,lx,g.ly+1)}
   ctx.restore()}
 function drawRot(){const k=kin,cx=62,cy=72,R=42;ctx.save();ctx.fillStyle='rgba(11,15,21,.85)';ctx.fillRect(cx-R-14,cy-R-26,2*R+28,R+74);
   ctx.lineWidth=7;ctx.strokeStyle='rgba(255,77,94,.55)';ctx.beginPath();ctx.arc(cx,cy,R,Math.PI,1.5*Math.PI);ctx.stroke();
@@ -279,13 +289,16 @@ const ptr=new Map();let pinch0=0,win0=30;
 wrap.addEventListener('pointerdown',e=>{wrap.setPointerCapture(e.pointerId);ptr.set(e.pointerId,{x:e.clientX,y:e.clientY});
   if(ptr.size===2){const [a,b]=[...ptr.values()];pinch0=Math.hypot(a.x-b.x,a.y-b.y);win0=winMin}});
 wrap.addEventListener('pointermove',e=>{const p=ptr.get(e.pointerId);if(!p)return;
-  if(ptr.size===1){const dx=e.clientX-p.x,PW=plotW();setOffset(offset+dx*span()*(1+RIGHT)/PW)}
+  if(ptr.size===1){const dx=e.clientX-p.x,PW=plotW();setOffset(offset+dx*(span()+fut())/PW)}
   p.x=e.clientX;p.y=e.clientY;
   if(ptr.size===2&&pinch0){const [a,b]=[...ptr.values()];const d=Math.hypot(a.x-b.x,a.y-b.y);if(d>10)setWin(win0*pinch0/d)}});
 const up=e=>{ptr.delete(e.pointerId);if(ptr.size<2)pinch0=0};
 wrap.addEventListener('pointerup',up);wrap.addEventListener('pointercancel',up);
 wrap.addEventListener('wheel',e=>{e.preventDefault();if(Math.abs(e.deltaX)>Math.abs(e.deltaY))setOffset(offset-e.deltaX*span()/plotW());else setWin(winMin*(e.deltaY>0?1.15:1/1.15))},{passive:false});
-function plotW(){const W=cv.clientWidth;return W-Math.min(130,W*0.22)-56}
+function ladW(W){return W<600?Math.round(W*0.15):Math.min(130,W*0.22)}
+function plotW(){const W=cv.clientWidth;return W-ladW(W)-56}
+// sağdaki boş alan: sektör açıkken en az sektörün 2,2 katı kadar ileri bakılır
+function fut(){const S=SEK[sekMod];return Math.max(span()*RIGHT,S?S.dk*60000*2.5:0)}
 
 // ---- çizim ----
 function draw(){requestAnimationFrame(draw);
@@ -293,13 +306,11 @@ function draw(){requestAnimationFrame(draw);
   if(cv.width!==Math.round(W*dpr)||cv.height!==Math.round(H*dpr)){cv.width=Math.round(W*dpr);cv.height=Math.round(H*dpr)}
   ctx.setTransform(dpr,0,0,dpr,0,0);ctx.fillStyle='#07090d';ctx.fillRect(0,0,W,H);
   if(!kl.length)return;
-  const LAD=Math.min(130,W*0.22),AX=56,PW=W-LAD-AX,now=Date.now(),sp=span();
-  const t1=now+sp*RIGHT-offset,t0=t1-sp*(1+RIGHT);
+  const LAD=ladW(W),AX=56,PW=W-LAD-AX,now=Date.now(),sp=span();
+  const fu=fut(),t1=now+fu-offset,t0=t1-sp-fu;
   const vis=kl.filter(k=>k.t+60000>=t0&&k.t<=t1);if(!vis.length)return;
   let lo=Math.min(...vis.map(k=>k.l)),hi=Math.max(...vis.map(k=>k.h));
-  const lm=liqMap[sym];if(liqOn&&lm&&!offset){const lastP=kl[kl.length-1].c;
-    const na=lm.above.filter(x=>x[0]<lastP*1.03).sort((a,b)=>a[0]-b[0])[0],nb=lm.below.filter(x=>x[0]>lastP*0.97).sort((a,b)=>b[0]-a[0])[0];
-    if(na)hi=Math.max(hi,na[0]+lm.bucket);if(nb)lo=Math.min(lo,nb[0]-lm.bucket)}
+  const lm=liqMap[sym];
   if(kin&&kin.pts&&!offset){hi=Math.max(hi,kin.hi);lo=Math.min(lo,kin.lo)}
   const pad=(hi-lo)*0.08+CFG[sym].tick*5;lo-=pad;hi+=pad;
   const X=t=>PW*(t-t0)/(t1-t0),Y=p=>H*(hi-p)/(hi-lo),tk=CFG[sym].tick,bh=Math.max(1,H*tk/(hi-lo));
@@ -309,6 +320,10 @@ function draw(){requestAnimationFrame(draw);
     for(const [p,v,isL] of all){const y1=Y(p+lm.bucket/2),y2=Y(p-lm.bucket/2);if(y2<0||y1>H)continue;const a=0.10+0.30*v/mx;
       ctx.fillStyle=isL?`rgba(255,213,79,${a})`:`rgba(179,136,255,${a})`;ctx.fillRect(0,y1,PW,Math.max(2,y2-y1));
       ctx.fillStyle=isL?'#ffd54f':'#b388ff';ctx.fillText(`${isL?'Long':'Short'} likid. ~${usd(v)}`,124,Math.max(12,Math.min(H-4,(y1+y2)/2+4)))}}
+  if(liqOn&&lm&&lm.bucket){const lp=kl[kl.length-1].c;ctx.font='11px system-ui';ctx.textAlign='left';
+    const na=lm.above.filter(x=>x[0]-lm.bucket/2>hi).sort((a,b)=>a[0]-b[0])[0],nb=lm.below.filter(x=>x[0]+lm.bucket/2<lo).sort((a,b)=>b[0]-a[0])[0];
+    if(na){ctx.fillStyle='#b388ff';ctx.fillText(`↑ Short likid. ${fmt(na[0])} (%${pc((na[0]-lp)/lp*100,1)}) ~${usd(na[1])}`,124,14)}
+    if(nb){ctx.fillStyle='#ffd54f';ctx.fillText(`↓ Long likid. ${fmt(nb[0])} (%${pc((nb[0]-lp)/lp*100,1)}) ~${usd(nb[1])}`,124,H-22)}}
   // mumlar
   const cwid=Math.max(1,PW*60000/(t1-t0)*0.6);ctx.lineWidth=1;
   for(const k of vis){const x=X(k.t+30000);if(x>PW)continue;const up=k.c>=k.o;ctx.strokeStyle=ctx.fillStyle=up?'#16e08a':'#ff4d5e';ctx.lineWidth=1.5;
