@@ -69,7 +69,7 @@ canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
 <script>
 {
 // Binance Vadeli (USDT-M perpetual): Batu'nun işlem yaptığı piyasa
-const CFG={BTCUSDT:{tick:10,big:150000,dec:1,wall:3000000},ETHUSDT:{tick:0.5,big:75000,dec:2,wall:1500000}};
+const CFG={BTCUSDT:{tick:10,big:150000,dec:1,wall:3000000,liq:1500000},ETHUSDT:{tick:0.5,big:75000,dec:2,wall:1500000,liq:750000}};
 const FAPI='https://fapi.binance.com',FWS=['wss://fstream.binance.com/market/stream?streams=','wss://fstream.binance.com/stream?streams='],FWSP=['wss://fstream.binance.com/public/stream?streams=','wss://fstream.binance.com/stream?streams='];let wsAlt=0;
 const COL_MS=5000,KEEP_MS=2*3600e3,LOCAL_MS=2*3600e3,LS='ed-v3-',RIGHT=0.65;
 let sym='BTCUSDT',winMin=30,offset=0,ws=null,ws2=null,book=null,buf=[],snapId=0,kl=[],trades=[],curTr={},gen=0;
@@ -98,7 +98,7 @@ let liqOn=true,liqMap={},liqDone={},lws=null,lgen=0;
 async function loadLiqMap(s){try{
   const F='https://fapi.binance.com';
   const [k,oi,ls]=await Promise.all([`${F}/fapi/v1/klines?symbol=${s}&interval=15m&limit=480`,`${F}/futures/data/openInterestHist?symbol=${s}&period=15m&limit=480`,`${F}/futures/data/globalLongShortAccountRatio?symbol=${s}&period=15m&limit=480`].map(u=>fetch(u).then(r=>r.json())));
-  const price=+k[k.length-1][4],bucket=price*0.0025,idx=new Map(k.map((x,i)=>[x[0],i])),lsm=new Map(ls.map(x=>[x.timestamp,+x.longShortRatio]));
+  const price=+k[k.length-1][4],bucket=price*0.001,idx=new Map(k.map((x,i)=>[x[0],i])),lsm=new Map(ls.map(x=>[x.timestamp,+x.longShortRatio]));
   const rows=oi.map(x=>[x.timestamp,+x.sumOpenInterestValue]).sort((a,b)=>a[0]-b[0]);
   // sonraki mumların en düşük/en yüksek değerleri (geçilen seviyeler silinir)
   const minAfter=new Array(k.length+1).fill(Infinity),maxAfter=new Array(k.length+1).fill(-Infinity);
@@ -112,15 +112,17 @@ async function loadLiqMap(s){try{
       if(lo>lp){const b=Math.round(lp/bucket);L.set(b,(L.get(b)||0)+d*lsh*w)}
       if(hi<sp){const b=Math.round(sp/bucket);S.set(b,(S.get(b)||0)+d*(1-lsh)*w)}}}
   const rng=price*0.10;
-  const below=[...L].map(([b,v])=>[b*bucket,v]).filter(([p])=>p<price&&p>price-rng).sort((a,b)=>b[1]-a[1]).slice(0,5);
-  const above=[...S].map(([b,v])=>[b*bucket,v]).filter(([p])=>p>price&&p<price+rng).sort((a,b)=>b[1]-a[1]).slice(0,5);
+  // uzaktaki en büyük 5 küme + fiyatın %3 yakınındaki küçük kümeler (fiyat gelmeden önce görünsün)
+  const pick=(M,ok)=>{const all=[...M].map(([b,v])=>[b*bucket,v]).filter(([p])=>ok(p)&&Math.abs(p-price)<rng),big=[...all].sort((a,b)=>b[1]-a[1]).slice(0,5),
+    near=all.filter(([p,v])=>Math.abs(p-price)/price<=0.03&&v>=CFG[s].liq),m=new Map();for(const x of [...big,...near])m.set(x[0],x);return [...m.values()]};
+  const below=pick(L,p=>p<price),above=pick(S,p=>p>price);
   liqMap[s]={below,above,bucket,t:Date.now()};
   }catch(e){liqMap[s]={below:[],above:[],bucket:0,t:Date.now(),err:1}}
   if(s===sym)liqText()}
 function liqText(){const m=liqMap[sym];if(!m||!kl.length){$('liqs').textContent='';return}const last=kl[kl.length-1].c;
   if(m.err){$('liqs').textContent='Likidasyon haritası alınamadı';return}
   const f=([p,v])=>`<span style="white-space:nowrap;margin-right:12px">${fmt(p)} (%${((p-last)/last*100).toFixed(1).replace('.',',')}) · ~${usd(v)}</span>`;
-  $('liqs').innerHTML=`<div>Tahmini short likidasyonları (yukarıda): ${[...m.above].sort((a,b)=>a[0]-b[0]).map(f).join('')||'–'}</div><div>Tahmini long likidasyonları (aşağıda): ${[...m.below].sort((a,b)=>b[0]-a[0]).map(f).join('')||'–'}</div>`}
+  $('liqs').innerHTML=`<div>Tahmini short likidasyonları (yukarıda): ${[...m.above].sort((a,b)=>a[0]-b[0]).slice(0,6).map(f).join('')||'–'}</div><div>Tahmini long likidasyonları (aşağıda): ${[...m.below].sort((a,b)=>b[0]-a[0]).slice(0,6).map(f).join('')||'–'}</div>`}
 function startLiqWs(){const g=++lgen;if(lws){lws.onclose=null;lws.close()}
   lws=new WebSocket(FWS[wsAlt]+`${sym.toLowerCase()}@forceOrder`);
   lws.onmessage=e=>{if(g!==lgen)return;const j=JSON.parse(e.data),o=(j.data||j).o;if(!o)return;const p=+o.ap||+o.p,v=p*+o.z||p*+o.q,t=o.T,longLiq=o.S==='SELL';
@@ -326,15 +328,14 @@ function draw(){requestAnimationFrame(draw);
   const pad=(hi-lo)*0.08+CFG[sym].tick*5;lo-=pad;hi+=pad;
   const X=t=>PW*(t-t0)/(t1-t0),Y=p=>H*(hi-p)/(hi-lo),tk=CFG[sym].tick,bh=Math.max(1,H*tk/(hi-lo));
   // tahmini likidasyon bantları
-  if(liqOn&&lm&&lm.bucket){const all=[...lm.above.map(x=>[...x,0]),...lm.below.map(x=>[...x,1])];const mx=Math.max(1,...all.map(x=>x[1]));
-    ctx.font='11px system-ui';ctx.textAlign='left';
-    for(const [p,v,isL] of all){const y1=Y(p+lm.bucket/2),y2=Y(p-lm.bucket/2);if(y2<0||y1>H)continue;const a=0.10+0.30*v/mx;
-      ctx.fillStyle=isL?`rgba(255,213,79,${a})`:`rgba(179,136,255,${a})`;ctx.fillRect(0,y1,PW,Math.max(2,y2-y1));
-      ctx.fillStyle=isL?'#ffd54f':'#b388ff';ctx.fillText(`${isL?'Long':'Short'} likid. ~${usd(v)}`,124,Math.max(12,Math.min(H-4,(y1+y2)/2+4)))}}
-  if(liqOn&&lm&&lm.bucket){const lp=kl[kl.length-1].c;ctx.font='11px system-ui';ctx.textAlign='left';
-    const na=lm.above.filter(x=>x[0]-lm.bucket/2>hi).sort((a,b)=>a[0]-b[0])[0],nb=lm.below.filter(x=>x[0]+lm.bucket/2<lo).sort((a,b)=>b[0]-a[0])[0];
-    if(na){ctx.fillStyle='#b388ff';ctx.fillText(`↑ Short likid. ${fmt(na[0])} (%${pc((na[0]-lp)/lp*100,1)}) ~${usd(na[1])}`,124,14)}
-    if(nb){ctx.fillStyle='#ffd54f';ctx.fillText(`↓ Long likid. ${fmt(nb[0])} (%${pc((nb[0]-lp)/lp*100,1)}) ~${usd(nb[1])}`,124,H-22)}}
+  if(liqOn&&lm&&lm.bucket){const all=[...lm.above.map(x=>[...x,0]),...lm.below.map(x=>[...x,1])];const lp0=kl[kl.length-1].c;
+    const visA=all.filter(([p])=>Y(p)>-10&&Y(p)<H+10),mx=Math.max(1,...visA.map(x=>x[1]));
+    ctx.font='11px system-ui';ctx.textAlign='left';const used=[];
+    for(const [p,v,isL] of visA){const y1=Y(p+lm.bucket/2),y2=Y(p-lm.bucket/2),a=0.08+0.32*v/mx;
+      ctx.fillStyle=isL?`rgba(255,213,79,${a})`:`rgba(179,136,255,${a})`;ctx.fillRect(0,y1,PW,Math.max(2,y2-y1))}
+    // etiket: büyükten küçüğe, üst üste binmeyecek şekilde
+    for(const [p,v,isL] of [...visA].sort((a,b)=>b[1]-a[1])){const y=Math.max(12,Math.min(H-4,Y(p)+4));if(used.some(u=>Math.abs(u-y)<13))continue;used.push(y);
+      ctx.fillStyle=isL?'#ffd54f':'#b388ff';ctx.fillText(`${isL?'Long':'Short'} likid. ${fmt(p)} (%${pc((p-lp0)/lp0*100,1)}) ~${usd(v)}`,124,y)}}
   // mumlar
   const cwid=Math.max(1,PW*60000/(t1-t0)*0.6);ctx.lineWidth=1;
   for(const k of vis){const x=X(k.t+30000);if(x>PW)continue;const up=k.c>=k.o;ctx.strokeStyle=ctx.fillStyle=up?'#16e08a':'#ff4d5e';ctx.lineWidth=1.5;
