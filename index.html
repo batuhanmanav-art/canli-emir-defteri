@@ -61,16 +61,18 @@ canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
   <span><span class="dot" style="background:#b388ff;border-radius:2px"></span>Tahmini short likidasyon bölgesi / gerçekleşen short likidasyonu ◆</span>
   <span><span class="dot" style="background:#ffd54f;border-radius:2px"></span>Tahmini long likidasyon bölgesi / gerçekleşen long likidasyonu ◆</span>
   <span>Mavi koni: look-ahead sektörü (mevcut hız+ivmeyle 3/5/10 dk içinde gidebileceği alan), turuncuya döner = önünde engel (🧱 duvar, 🧲 likidasyon, 🎯 stop kümesi). Sol üst: ROT göstergesi</span>
-  <span>Baloncuklar son 2 saat telefonda saklanır · Binance spot · tavsiye değildir</span>
+  <span>Baloncuklar son 2 saat telefonda saklanır · Binance Vadeli (USDT-M) · tavsiye değildir</span>
 </div>
 <div id="walls"></div>
 <div id="olaylar"></div>
 <div id="liqs" style="padding:0 12px 12px;font-size:12px;color:var(--dim);font-variant-numeric:tabular-nums"></div>
 <script>
 {
-const CFG={BTCUSDT:{tick:10,big:50000,dec:1,wall:750000},ETHUSDT:{tick:0.5,big:25000,dec:2,wall:300000}};
-const COL_MS=5000,KEEP_MS=2*3600e3,LOCAL_MS=2*3600e3,LS='ed-v2-',RIGHT=0.65;
-let sym='BTCUSDT',winMin=30,offset=0,ws=null,book=null,buf=[],snapId=0,kl=[],trades=[],curTr={},gen=0;
+// Binance Vadeli (USDT-M perpetual): Batu'nun işlem yaptığı piyasa
+const CFG={BTCUSDT:{tick:10,big:150000,dec:1,wall:3000000},ETHUSDT:{tick:0.5,big:75000,dec:2,wall:1500000}};
+const FAPI='https://fapi.binance.com',FWS=['wss://fstream.binance.com/market/stream?streams=','wss://fstream.binance.com/stream?streams='],FWSP=['wss://fstream.binance.com/public/stream?streams=','wss://fstream.binance.com/stream?streams='];let wsAlt=0;
+const COL_MS=5000,KEEP_MS=2*3600e3,LOCAL_MS=2*3600e3,LS='ed-v3-',RIGHT=0.65;
+let sym='BTCUSDT',winMin=30,offset=0,ws=null,ws2=null,book=null,buf=[],snapId=0,kl=[],trades=[],curTr={},gen=0;
 const cv=document.getElementById('cv'),ctx=cv.getContext('2d'),wrap=document.getElementById('wrap');
 const $=id=>document.getElementById(id);
 const fmt=p=>p.toLocaleString('tr-TR',{minimumFractionDigits:CFG[sym].dec,maximumFractionDigits:CFG[sym].dec});
@@ -120,8 +122,8 @@ function liqText(){const m=liqMap[sym];if(!m||!kl.length){$('liqs').textContent=
   const f=([p,v])=>`<span style="white-space:nowrap;margin-right:12px">${fmt(p)} (%${((p-last)/last*100).toFixed(1).replace('.',',')}) · ~${usd(v)}</span>`;
   $('liqs').innerHTML=`<div>Tahmini short likidasyonları (yukarıda): ${[...m.above].sort((a,b)=>a[0]-b[0]).map(f).join('')||'–'}</div><div>Tahmini long likidasyonları (aşağıda): ${[...m.below].sort((a,b)=>b[0]-a[0]).map(f).join('')||'–'}</div>`}
 function startLiqWs(){const g=++lgen;if(lws){lws.onclose=null;lws.close()}
-  lws=new WebSocket(`wss://fstream.binance.com/ws/${sym.toLowerCase()}@forceOrder`);
-  lws.onmessage=e=>{if(g!==lgen)return;const o=JSON.parse(e.data).o;const p=+o.ap||+o.p,v=p*+o.z||p*+o.q,t=o.T,longLiq=o.S==='SELL';
+  lws=new WebSocket(FWS[wsAlt]+`${sym.toLowerCase()}@forceOrder`);
+  lws.onmessage=e=>{if(g!==lgen)return;const j=JSON.parse(e.data),o=(j.data||j).o;if(!o)return;const p=+o.ap||+o.p,v=p*+o.z||p*+o.q,t=o.T,longLiq=o.S==='SELL';
     const t5=Math.floor(t/COL_MS)*COL_MS+COL_MS/2,key=t5+'|'+(longLiq?1:0),m=liqDone[sym]||(liqDone[sym]={});
     const a=m[key]||(m[key]={t:t5,p:0,v:0,long:longLiq});a.p=(a.p*a.v+p*v)/(a.v+v);a.v+=v};
   lws.onclose=()=>{if(g===lgen)setTimeout(()=>g===lgen&&startLiqWs(),3000)}}
@@ -143,9 +145,12 @@ function addSec(t,p){const s=Math.floor(t/1000);
   const last=secT0+secs.length-1;if(s<last)return;if(s===last){secs[secs.length-1]=p;return}
   for(let k=last+1;k<s;k++)secs.push(secs[secs.length-1]);secs.push(p);
   if(secs.length>1800){const d=secs.length-1800;secs.splice(0,d);secT0+=d}}
-async function seedSecs(g){try{ // son 10 dk'nın 1 sn'lik mumları: açılışta beklemeden ölçüm
+async function seedSecs(g){try{ // son 15 dk'nın 1 sn'lik mumları (vadelide 1 sn mum yok: spot mumları vadeli fiyat seviyesine kaydırılır)
+  for(let i=0;i<40&&!secs.length&&!kl.length;i++)await new Promise(r=>setTimeout(r,250)); // vadeli fiyat seviyesini öğren
+  if(g!==gen)return;
   const r=await fetch(`https://api.binance.com/api/v3/klines?symbol=${sym}&interval=1s&limit=900`).then(r=>r.json());
-  if(g!==gen||!Array.isArray(r))return;const old=secs,o0=secT0;secs=[];secT0=0;for(const x of r)addSec(x[0],+x[4]);
+  if(g!==gen||!Array.isArray(r)||!r.length)return;const old=secs,o0=secT0,ref=old.length?old[0]:(kl.length?kl[kl.length-1].c:0),sp=+r[r.length-1][4],f=ref&&sp?ref/sp:1;
+  secs=[];secT0=0;for(const x of r)addSec(x[0],+x[4]*f);
   old.forEach((p,i)=>addSec((o0+i)*1000,p))}catch(e){}}
 function slope(end,w){const i1=end-secT0,i0=i1-w+1;if(i0<0||i1>=secs.length)return null;const p0=secs[i0];let sx=0,sy=0,sxx=0,sxy=0;
   for(let i=i0;i<=i1;i++){const x=i-i0,y=(secs[i]/p0-1)*100;sx+=x;sy+=y;sxx+=x*x;sxy+=x*y}const d=w*sxx-sx*sx;return d?(w*sxy-sx*sy)/d*60:null} // %/dk
@@ -166,7 +171,7 @@ function calcKin(){const m=m1();if(!secs.length||!m){kin=null;return}const e=sec
   kin=k;checkLa(k)}
 function findObs(k){const C=CFG[sym],o=[],inS=p=>k.dir>0?p>k.p&&p<=k.hi:k.dir<0?p<k.p&&p>=k.lo:p>=k.lo&&p<=k.hi;
   if(book){const m=bucketBook(k.p*0.985,k.p*1.015),vals=[];for(const x of m.values())vals.push(x.b+x.a);vals.sort((a,b)=>a-b);
-    const thr=Math.max((vals[vals.length>>1]||0)*8,C.wall);
+    const thr=Math.max((vals[vals.length>>1]||0)*5,C.wall);
     for(const [kk,x] of m){const p=kk*C.tick;if(x.a>=thr&&p>k.p&&inS(p))o.push({tip:'duvar',p,v:x.a,ad:'satış duvarı'});if(x.b>=thr&&p<k.p&&inS(p))o.push({tip:'duvar',p,v:x.b,ad:'alış duvarı'})}}
   const lm=liqMap[sym];if(lm&&!lm.err){for(const [p,v] of lm.above)if(inS(p))o.push({tip:'lik',p,v,ad:'short likidasyon bölgesi',col:'#b388ff'});for(const [p,v] of lm.below)if(inS(p))o.push({tip:'lik',p,v,ad:'long likidasyon bölgesi',col:'#ffd54f'})}
   // fiyatın sonradan hiç geri gelmediği tepe/dipler: stopların biriktiği yerler (son 4 saat)
@@ -252,16 +257,20 @@ async function start(){
   const so=loadSt(sym);curTr=so.curTr;book=null;buf=[];trades=[];secs=[];kin=null;seedSecs(g);olayText();
   wsState='Bağlanıyor…';updSt();
   const s=sym.toLowerCase();
-  ws=new WebSocket(`wss://stream.binance.com:9443/stream?streams=${s}@depth@100ms/${s}@aggTrade/${s}@kline_1m`);
-  ws.onmessage=e=>{if(g!==gen)return;const m=JSON.parse(e.data),d=m.data;
-    if(m.stream.endsWith('@depth@100ms')){book?applyDiff(d):buf.push(d)}
-    else if(m.stream.endsWith('@aggTrade'))onTrade(d);else onKline(d.k)};
-  ws.onclose=()=>{if(g!==gen)return;book=null;wsState='Yeniden bağlanıyor…';updSt();setTimeout(()=>g===gen&&start(),3000)};
+  // işlemler market kanalından, emir defteri public kanalından (vadeli)
+  let got=false;const fail=()=>{if(g!==gen)return;if(!got)wsAlt=1-wsAlt;book=null;wsState='Yeniden bağlanıyor…';updSt();setTimeout(()=>g===gen&&start(),3000)};
+  ws=new WebSocket(FWS[wsAlt]+`${s}@aggTrade`);
+  ws.onmessage=e=>{if(g!==gen)return;got=true;const d=JSON.parse(e.data).data;if(d&&d.e==='aggTrade')onTrade(d)};
+  ws.onclose=fail;
+  if(ws2){ws2.onclose=null;ws2.close()}
+  ws2=new WebSocket(FWSP[wsAlt]+`${s}@depth@100ms`);
+  ws2.onmessage=e=>{if(g!==gen)return;const d=JSON.parse(e.data).data;if(d&&d.e==='depthUpdate'){book?applyDiff(d):buf.push(d)}};
+  ws2.onclose=()=>{if(g!==gen)return;book=null;setTimeout(()=>{if(g===gen){ws&&(ws.onclose=null,ws.close());start()}},3000)};
   try{
     const lim=kl.length&&kl[0].t<Date.now()-6*3600e3?130:1000;
-    const k=await fetch(`https://api.binance.com/api/v3/klines?symbol=${sym}&interval=1m&limit=${lim}`).then(r=>r.json());
+    const k=await fetch(`${FAPI}/fapi/v1/klines?symbol=${sym}&interval=1m&limit=${lim}`).then(r=>r.json());
     if(g!==gen)return;if(lim===1000)kl=[];mergeKl(k.map(x=>({t:x[0],o:+x[1],h:+x[2],l:+x[3],c:+x[4]})));
-    const snap=await fetch(`https://api.binance.com/api/v3/depth?symbol=${sym}&limit=5000`).then(r=>r.json());
+    const snap=await fetch(`${FAPI}/fapi/v1/depth?symbol=${sym}&limit=1000`).then(r=>r.json());
     if(g!==gen)return;
     book={b:new Map(snap.bids.map(([p,q])=>[+p,+q])),a:new Map(snap.asks.map(([p,q])=>[+p,+q]))};snapId=snap.lastUpdateId;
     for(const d of buf)applyDiff(d);buf=[];wsState='Canlı';updSt();
@@ -275,6 +284,8 @@ function onKline(k){const c={t:k.t,o:+k.o,h:+k.h,l:+k.l,c:+k.c};const last=kl[kl
 function onTrade(d){const p=+d.p,v=p*+d.q,t=d.T,buy=!d.m,t5=Math.floor(t/COL_MS)*COL_MS+COL_MS/2;
   const key=t5+'|'+(buy?1:0)+'|L'+Math.round(p/CFG[sym].tick);
   const o=curTr[key]||(curTr[key]={t:t5,p:0,v:0,buy});o.p=(o.p*o.v+p*v)/(o.v+v);o.v+=v;
+  const mt=Math.floor(t/60000)*60000,lk=kl[kl.length-1];
+  if(lk&&lk.t===mt){lk.h=Math.max(lk.h,p);lk.l=Math.min(lk.l,p);lk.c=p}else if(lk&&mt>lk.t){kl.push({t:mt,o:lk.c,h:Math.max(lk.c,p),l:Math.min(lk.c,p),c:p});if(kl.length>1000)kl.shift()}
   addSec(t,p);trades.push({t,v,buy});const cut=Date.now()-60000;while(trades.length&&trades[0].t<cut)trades.shift()}
 function bucketBook(lo,hi){const tk=CFG[sym].tick,m=new Map();
   for(const [side,mp] of [['b',book.b],['a',book.a]])for(const [p,q] of mp){if(p<lo||p>hi)continue;const k=Math.round(p/tk);const o=m.get(k)||{b:0,a:0};o[side]+=p*q;m.set(k,o)}
