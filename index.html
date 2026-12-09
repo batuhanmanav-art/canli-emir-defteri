@@ -27,7 +27,10 @@ button.on{background:#1f6feb;border-color:#1f6feb}
 #wrap{position:relative;height:calc(100vh - 150px);min-height:360px;touch-action:none;cursor:grab}
 #wrap:active{cursor:grabbing}
 canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
-#hint{position:absolute;left:8px;top:6px;font-size:11px;color:var(--dim);pointer-events:none}
+#hint{position:absolute;left:130px;top:6px;font-size:11px;color:var(--dim);pointer-events:none}
+#uyari{position:absolute;left:50%;top:8px;transform:translateX(-50%);max-width:92%;padding:8px 12px;border-radius:8px;font-weight:600;font-size:13px;z-index:2;cursor:pointer;box-shadow:0 4px 18px rgba(0,0,0,.6)}
+#uyari.engel{background:#ff9100;color:#140900}#uyari.rot{background:#e040fb;color:#12001a}
+#olaylar{padding:0 12px 14px;font-size:12px;color:var(--dim);font-variant-numeric:tabular-nums}#olaylar div{margin-top:3px}
 #legend{display:flex;flex-wrap:wrap;gap:6px 14px;padding:8px 12px;color:var(--dim);font-size:12px;border-top:1px solid var(--line)}
 .dot{display:inline-block;width:10px;height:10px;border-radius:50%;vertical-align:-1px;margin-right:4px}
 #walls{padding:6px 12px 12px;font-size:12px;color:var(--dim);font-variant-numeric:tabular-nums}
@@ -43,24 +46,29 @@ canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
   <div class="stat">Alıcı % <b id="bp">–</b></div>
   <div class="grp"><button data-w="15">15 dk</button><button data-w="30" class="on">30 dk</button><button data-w="60">1 sa</button><button data-w="120">2 sa</button><button data-w="360">6 sa</button></div>
   <button id="liqBtn" class="on">Likidasyon</button>
+  <button id="sekBtn" class="on">Sektör</button>
+  <button id="sesBtn">🔕 Ses</button>
+  <div class="stat">ROT <b id="rotv">–</b></div>
   <div class="stat">Likidasyon 5 dk <b id="lq">–</b></div>
   <button id="live" hidden>Canlıya dön ▸</button>
   <div id="st">Bağlanıyor…</div>
 </header>
-<div id="wrap"><canvas id="cv"></canvas><div id="hint">Sürükle: geçmişe git · iki parmak / tekerlek: yakınlaştır</div></div>
+<div id="wrap"><canvas id="cv"></canvas><div id="hint">Sürükle: geçmişe git · iki parmak / tekerlek: yakınlaştır</div><div id="uyari" hidden></div></div>
 <div id="legend">
     <span><span class="dot" style="background:var(--buy)"></span>Gerçekleşen alış</span>
   <span><span class="dot" style="background:var(--sell)"></span>Gerçekleşen satış</span>
   <span>Sağ kenar: anlık defter (camgöbeği alış, turuncu satış)</span>
   <span><span class="dot" style="background:#b388ff;border-radius:2px"></span>Tahmini short likidasyon bölgesi / gerçekleşen short likidasyonu ◆</span>
   <span><span class="dot" style="background:#ffd54f;border-radius:2px"></span>Tahmini long likidasyon bölgesi / gerçekleşen long likidasyonu ◆</span>
+  <span>Mavi koni: look-ahead sektörü (mevcut hız+ivmeyle 3/5/10 dk içinde gidebileceği alan), turuncuya döner = önünde engel (🧱 duvar, 🧲 likidasyon, 🎯 stop kümesi). Sol üst: ROT göstergesi</span>
   <span>Baloncuklar son 2 saat telefonda saklanır · Binance spot · tavsiye değildir</span>
 </div>
 <div id="walls"></div>
+<div id="olaylar"></div>
 <div id="liqs" style="padding:0 12px 12px;font-size:12px;color:var(--dim);font-variant-numeric:tabular-nums"></div>
 <script>
 {
-const CFG={BTCUSDT:{tick:10,big:50000,dec:1},ETHUSDT:{tick:0.5,big:25000,dec:2}};
+const CFG={BTCUSDT:{tick:10,big:50000,dec:1,wall:750000},ETHUSDT:{tick:0.5,big:25000,dec:2,wall:300000}};
 const COL_MS=5000,KEEP_MS=2*3600e3,LOCAL_MS=2*3600e3,LS='ed-v2-',RIGHT=0.55;
 let sym='BTCUSDT',winMin=30,offset=0,ws=null,book=null,buf=[],snapId=0,kl=[],trades=[],curTr={},gen=0;
 const cv=document.getElementById('cv'),ctx=cv.getContext('2d'),wrap=document.getElementById('wrap');
@@ -122,11 +130,116 @@ setInterval(()=>{const m=liqDone[sym]||{},cut=Date.now()-300000;let L=0,S=0;for(
   $('lq').innerHTML=`<span style="color:#ffd54f">L ${L?usd(L):'0'}</span> · <span style="color:#b388ff">S ${S?usd(S):'0'}</span>`;liqText()},2000);
 $('liqBtn').onclick=()=>{liqOn=!liqOn;$('liqBtn').classList.toggle('on',liqOn)};
 
+// ---- pruva, Rate of Turn (ROT) ve look-ahead sektörü (gemideki ECDIS look-ahead fikri) ----
+// Pruva: fiyatın şu anki gidiş yönü (0° yatay, +90° dik yukarı). ROT: pruvanın dakikadaki değişimi.
+// Sektör: mevcut hız ve ivmeyle önümüzdeki 3/5/10 dakikada fiyatın ulaşabileceği alan.
+const SEK={kisa:{ad:'Kısa',dk:3,w:60},orta:{ad:'Orta',dk:5,w:120},uzun:{ad:'Uzun',dk:10,w:300}},SEK_SIRA=['kisa','orta','uzun','kapali'];
+const ROT_W=60,ROT_PRUVA=75,ROT_KARSI=45,ENGEL_PRUVA=45,LA='ed-la-',ICON={duvar:'🧱',lik:'🧲',stop:'🎯'};
+let sekMod=localStorage.getItem(LA+'mod')||'orta',sesOn=localStorage.getItem(LA+'ses')==='1',secs=[],secT0=0,kin=null,laLast={},laEv=[],bannerT=0;
+try{laEv=JSON.parse(localStorage.getItem(LA+'olay')||'[]')}catch(e){}
+const pc=(x,d=2)=>(x>=0?'+':'–')+Math.abs(x).toFixed(d).replace('.',','),sg=x=>(x>=0?'+':'–')+Math.abs(Math.round(x));
+function addSec(t,p){const s=Math.floor(t/1000);
+  if(!secs.length||s-(secT0+secs.length-1)>600){secT0=s;secs=[p];return}
+  const last=secT0+secs.length-1;if(s<last)return;if(s===last){secs[secs.length-1]=p;return}
+  for(let k=last+1;k<s;k++)secs.push(secs[secs.length-1]);secs.push(p);
+  if(secs.length>1800){const d=secs.length-1800;secs.splice(0,d);secT0+=d}}
+async function seedSecs(g){try{ // son 10 dk'nın 1 sn'lik mumları: açılışta beklemeden ölçüm
+  const r=await fetch(`https://api.binance.com/api/v3/klines?symbol=${sym}&interval=1s&limit=900`).then(r=>r.json());
+  if(g!==gen||!Array.isArray(r))return;const old=secs,o0=secT0;secs=[];secT0=0;for(const x of r)addSec(x[0],+x[4]);
+  old.forEach((p,i)=>addSec((o0+i)*1000,p))}catch(e){}}
+function slope(end,w){const i1=end-secT0,i0=i1-w+1;if(i0<0||i1>=secs.length)return null;const p0=secs[i0];let sx=0,sy=0,sxx=0,sxy=0;
+  for(let i=i0;i<=i1;i++){const x=i-i0,y=(secs[i]/p0-1)*100;sx+=x;sy+=y;sxx+=x*x;sxy+=x*y}const d=w*sxx-sx*sx;return d?(w*sxy-sx*sy)/d*60:null} // %/dk
+function m1(){const c=kl.slice(-61).map(k=>k.c),r=[];for(let i=1;i<c.length;i++)r.push(Math.abs(c[i]/c[i-1]-1)*100);if(r.length<10)return null;r.sort((a,b)=>a-b);return Math.max(r[r.length>>1],0.003)}
+const vref=(m,w)=>m*Math.sqrt(72/w); // o pencerede "normal" hız: 1 dk'lık tipik hareketten
+const deg=(v,r)=>Math.atan(v/r)*180/Math.PI;
+function calcKin(){const m=m1();if(!secs.length||!m){kin=null;return}const e=secT0+secs.length-1;
+  const rv=slope(e,ROT_W),rp=slope(e-ROT_W,ROT_W);if(rv==null||rp==null){kin=null;return}
+  const rr=vref(m,ROT_W),h=deg(rv,rr),hp=deg(rp,rr);
+  const k={h,hp,rot:h-hp,v1:rv,m,p:secs[secs.length-1],obs:[],dir:0};
+  const S=SEK[sekMod];
+  if(S){const v=slope(e,S.w),vp=slope(e-S.w/2,S.w);
+    if(v!=null&&vp!=null){const acc=(v-vp)/(S.w/120),pts=[];let hi=0,lo=0;
+      // hız ivmeyle en fazla 2 katına çıkabilir ya da aynı büyüklükte terse dönebilir; koni açısı = hız belirsizliği + normal oynaklık
+      const vm=2*Math.abs(v)+m;let c=0,vt=v;const dt=S.dk/20;
+      for(let i=0;i<=20;i++){const t=dt*i;if(i){vt=Math.max(-vm,Math.min(vm,v+acc*t));c=Math.max(-2,Math.min(2,c+vt*dt))}const w=0.3*Math.abs(v)*t+0.8*m*Math.sqrt(t);pts.push([t,c+w,c,c-w]);hi=Math.max(hi,c+w);lo=Math.min(lo,c-w)}
+      Object.assign(k,{S,v,acc,sh:deg(v,vref(m,S.w)),pts,hi:k.p*(1+hi/100),lo:k.p*(1+lo/100)});k.dir=Math.abs(k.sh)>=ENGEL_PRUVA?Math.sign(k.sh):0;findObs(k)}}
+  kin=k;checkLa(k)}
+function findObs(k){const C=CFG[sym],o=[],inS=p=>k.dir>0?p>k.p&&p<=k.hi:k.dir<0?p<k.p&&p>=k.lo:p>=k.lo&&p<=k.hi;
+  if(book){const m=bucketBook(k.p*0.985,k.p*1.015),vals=[];for(const x of m.values())vals.push(x.b+x.a);vals.sort((a,b)=>a-b);
+    const thr=Math.max((vals[vals.length>>1]||0)*8,C.wall);
+    for(const [kk,x] of m){const p=kk*C.tick;if(x.a>=thr&&p>k.p&&inS(p))o.push({tip:'duvar',p,v:x.a,ad:'satış duvarı'});if(x.b>=thr&&p<k.p&&inS(p))o.push({tip:'duvar',p,v:x.b,ad:'alış duvarı'})}}
+  const lm=liqMap[sym];if(lm&&!lm.err){for(const [p,v] of lm.above)if(inS(p))o.push({tip:'lik',p,v,ad:'short likidasyon bölgesi',col:'#b388ff'});for(const [p,v] of lm.below)if(inS(p))o.push({tip:'lik',p,v,ad:'long likidasyon bölgesi',col:'#ffd54f'})}
+  // fiyatın sonradan hiç geri gelmediği tepe/dipler: stopların biriktiği yerler (son 4 saat)
+  const n=kl.length,L=5;let mx=-Infinity,mn=Infinity;
+  for(let i=n-1;i>=Math.max(L,n-240);i--){const c=kl[i];
+    if(i<n-L){let ph=true,pl=true;for(let j=i-L;j<=i+L;j++){if(j===i)continue;if(kl[j].h>c.h)ph=false;if(kl[j].l<c.l)pl=false}
+      if(ph&&c.h>mx&&c.h>k.p&&inS(c.h))o.push({tip:'stop',p:c.h,ad:`tepe (${hhmm(c.t)}), üstünde stoplar`});
+      if(pl&&c.l<mn&&c.l<k.p&&inS(c.l))o.push({tip:'stop',p:c.l,ad:`dip (${hhmm(c.t)}), altında stoplar`})}
+    mx=Math.max(mx,c.h);mn=Math.min(mn,c.l)}
+  k.obs=o.sort((a,b)=>Math.abs(a.p-k.p)-Math.abs(b.p-k.p)).slice(0,4)}
+function checkLa(k){const now=Date.now();
+  if(k.dir&&k.obs.length){const o=k.obs[0],key=sym+'|'+o.tip+'|'+Math.round(o.p/(k.p*0.0005));
+    if(!(laLast[key]>now-600000)&&!(laLast[sym+'|engel']>now-90000)){laLast[key]=laLast[sym+'|engel']=now;
+      const dist=Math.abs(o.p-k.p)/k.p*100,eta=dist/Math.max(Math.abs(k.v),1e-6);
+      olay({tur:'engel',dir:k.dir,p:k.p,hedef:o.p,tip:o.tip,dk:k.S.dk,
+        txt:`🧭 ÖNÜNDE ENGEL (${k.dir>0?'yukarı':'aşağı'} gidiş): ${ICON[o.tip]} ${fmt(o.p)} ${o.ad}${o.v?' ~'+usd(o.v):''} · %${dist.toFixed(2).replace('.',',')} ileride · bu hızla ~${eta<1?Math.round(eta*60)+' sn':eta.toFixed(1).replace('.',',')+' dk'}`})}}
+  if(Math.abs(k.hp)>=ROT_PRUVA&&Math.abs(k.h)>=ROT_KARSI&&Math.sign(k.h)!==Math.sign(k.hp)&&!(laLast[sym+'|rot']>now-180000)){laLast[sym+'|rot']=now;
+    const d=Math.sign(k.h);olay({tur:'rot',dir:d,p:k.p,dk:3,txt:`↪️ DÖNÜŞ HIZLANDI: ${k.hp>0?'yukarı':'aşağı'} gidiş ${d>0?'yukarı':'aşağı'} kırıldı · ROT ${sg(k.rot)}°/dk`})}}
+function olay(e){e.t=Date.now();e.sym=sym;e.sonuc=null;laEv.push(e);const cut=Date.now()-86400e3;laEv=laEv.filter(x=>x.t>=cut).slice(-300);saveEv();
+  const b=$('uyari');b.textContent=e.txt;b.className=e.tur;b.hidden=false;bannerT=Date.now();
+  if(sesOn){try{navigator.vibrate&&navigator.vibrate(e.tur==='rot'?[120,80,120]:250)}catch(x){}beep(e.tur==='rot'?660:880)}
+  olayText()}
+let actx=null;function beep(f){try{actx=actx||new (window.AudioContext||window.webkitAudioContext)();const o=actx.createOscillator(),g=actx.createGain();o.frequency.value=f;g.gain.value=0.15;o.connect(g);g.connect(actx.destination);o.start();g.gain.exponentialRampToValueAtTime(0.001,actx.currentTime+0.35);o.stop(actx.currentTime+0.4)}catch(e){}}
+function saveEv(){try{localStorage.setItem(LA+'olay',JSON.stringify(laEv))}catch(e){}}
+// sonuç: sektör süresi dolunca 1 dk mumlardan bakılır (uygulama kapalıyken olanlar da açılınca ölçülür)
+function evalEv(){if(!kl.length)return;let ch=false;
+  for(const e of laEv){if(e.sonuc||e.sym!==sym)continue;const end=e.t+e.dk*60000;if(end>Date.now()-60000||kl[0].t>e.t)continue;
+    const r=kl.filter(c=>c.t+60000>e.t&&c.t<end);if(!r.length)continue;const close=r[r.length-1].c,mv=(close-e.p)/e.p*100*e.dir;
+    if(e.tur==='engel'){const ex=e.dir>0?Math.max(...r.map(c=>c.h)):Math.min(...r.map(c=>c.l)),gec=(ex-e.hedef)/e.hedef*100*e.dir;
+      e.sonuc=gec>0.03?'delindi':gec>-0.05?'dokunup durdu':'ulaşmadı'}else e.sonuc=mv>0?'doğru':'ters';
+    e.mv=mv;ch=true}
+  if(ch){saveEv();olayText()}}
+function olayText(){const L=laEv.filter(e=>e.sym===sym);
+  const en=L.filter(e=>e.tur==='engel'&&e.sonuc),ro=L.filter(e=>e.tur==='rot'&&e.sonuc),c=s=>en.filter(e=>e.sonuc===s).length;
+  const ozet=`<div><b style="color:var(--ink)">Look-ahead karnesi</b> (son 24 sa, ${sym.replace('USDT','')}): `+
+    `Engel ${en.length} → ${c('dokunup durdu')} durdu, ${c('delindi')} delindi, ${c('ulaşmadı')} ulaşmadı · `+
+    `ROT ${ro.length} → ${ro.length?Math.round(100*ro.filter(e=>e.sonuc==='doğru').length/ro.length)+'% doğru, ort %'+(ro.reduce((a,e)=>a+e.mv,0)/ro.length).toFixed(2).replace('.',','):'veri yok'}</div>`;
+  const son=L.slice(-8).reverse().map(e=>`<div>${hhmm(e.t)} ${e.txt}${e.sonuc?` → <b style="color:${/durdu|doğru/.test(e.sonuc)?'#16e08a':e.sonuc==='ulaşmadı'?'#7d8896':'#ff4d5e'}">${e.sonuc}</b> (%${(e.mv||0).toFixed(2).replace('.',',')})`:' → bekleniyor'}</div>`).join('');
+  $('olaylar').innerHTML=ozet+son}
+setInterval(()=>{calcKin();if(!$('uyari').hidden&&Date.now()-bannerT>25000)$('uyari').hidden=true;
+  if(kin){const r=$('rotv');r.textContent=sg(kin.rot)+'°/dk';r.style.color=Math.abs(kin.rot)<20?'':kin.rot>0?'#16e08a':'#ff4d5e'}},1000);
+setInterval(evalEv,5000);
+function sekLabel(){$('sekBtn').textContent=sekMod==='kapali'?'Sektör: kapalı':`Sektör: ${SEK[sekMod].ad} (${SEK[sekMod].dk} mum)`;$('sekBtn').classList.toggle('on',sekMod!=='kapali')}
+$('sekBtn').onclick=()=>{sekMod=SEK_SIRA[(SEK_SIRA.indexOf(sekMod)+1)%SEK_SIRA.length];localStorage.setItem(LA+'mod',sekMod);sekLabel()};
+$('sesBtn').onclick=()=>{sesOn=!sesOn;localStorage.setItem(LA+'ses',sesOn?'1':'0');$('sesBtn').textContent=sesOn?'🔔 Ses':'🔕 Ses';$('sesBtn').classList.toggle('on',sesOn);if(sesOn)beep(880)};
+$('uyari').onclick=()=>$('uyari').hidden=true;
+sekLabel();$('sesBtn').textContent=sesOn?'🔔 Ses':'🔕 Ses';$('sesBtn').classList.toggle('on',sesOn);
+function drawSector(X,Y,now,PW){const k=kin;if(!k||!k.pts)return;const P=c=>k.p*(1+c/100),hot=k.dir&&k.obs.length;
+  ctx.save();ctx.beginPath();ctx.rect(0,0,PW,cv.clientHeight);ctx.clip();
+  ctx.beginPath();k.pts.forEach(([t,u],i)=>{const x=X(now+t*60000),y=Y(P(u));i?ctx.lineTo(x,y):ctx.moveTo(x,y)});
+  for(let i=k.pts.length-1;i>=0;i--){const [t,,,l]=k.pts[i];ctx.lineTo(X(now+t*60000),Y(P(l)))}ctx.closePath();
+  ctx.fillStyle=hot?'rgba(255,145,0,.16)':'rgba(41,121,255,.14)';ctx.fill();ctx.strokeStyle=hot?'rgba(255,145,0,.7)':'rgba(41,121,255,.6)';ctx.lineWidth=1;ctx.stroke();
+  ctx.setLineDash([5,4]);ctx.beginPath();k.pts.forEach(([t,,c],i)=>{const x=X(now+t*60000),y=Y(P(c));i?ctx.lineTo(x,y):ctx.moveTo(x,y)});ctx.strokeStyle='rgba(255,255,255,.7)';ctx.stroke();ctx.setLineDash([]);
+  const xe=X(now+k.S.dk*60000);ctx.font='11px system-ui';
+  for(const o of k.obs){const y=Y(o.p),col=o.col||(o.tip==='duvar'?'#ff9100':'#ff4d5e');ctx.strokeStyle=col;ctx.lineWidth=2;
+    ctx.beginPath();ctx.moveTo(X(now),y);ctx.lineTo(Math.min(xe,PW),y);ctx.stroke();ctx.fillStyle=col;ctx.textAlign='right';ctx.fillText(`${ICON[o.tip]} ${o.tip==='stop'?o.ad.split(' (')[0]:o.tip==='duvar'?'duvar':'likid.'}${o.v?' '+usd(o.v):''}`,Math.min(xe,PW)-3,y-4)}
+  ctx.restore()}
+function drawRot(){const k=kin,cx=62,cy=72,R=42;ctx.save();ctx.fillStyle='rgba(11,15,21,.85)';ctx.fillRect(cx-R-14,cy-R-26,2*R+28,R+74);
+  ctx.lineWidth=7;ctx.strokeStyle='rgba(255,77,94,.55)';ctx.beginPath();ctx.arc(cx,cy,R,Math.PI,1.5*Math.PI);ctx.stroke();
+  ctx.strokeStyle='rgba(22,224,138,.55)';ctx.beginPath();ctx.arc(cx,cy,R,1.5*Math.PI,2*Math.PI);ctx.stroke();
+  ctx.fillStyle='#7d8896';ctx.font='10px system-ui';ctx.textAlign='center';ctx.fillText('ROT °/dk',cx,cy-R-12);ctx.fillText('aşağı',cx-R,cy+12);ctx.fillText('yukarı',cx+R,cy+12);
+  if(k){const a=1.5*Math.PI+Math.max(-1,Math.min(1,k.rot/180))*Math.PI/2;ctx.strokeStyle='#fff';ctx.lineWidth=2.5;ctx.beginPath();ctx.moveTo(cx,cy);ctx.lineTo(cx+Math.cos(a)*(R-2),cy+Math.sin(a)*(R-2));ctx.stroke();
+    ctx.font='bold 13px system-ui';ctx.fillStyle=Math.abs(k.rot)<20?'#e6edf3':k.rot>0?'#16e08a':'#ff4d5e';ctx.fillText(sg(k.rot),cx,cy-6);
+    const ar=k.h>15?'↗':k.h<-15?'↘':'→';ctx.font='11px system-ui';ctx.fillStyle='#e6edf3';ctx.fillText(`Pruva ${ar} ${sg(k.h)}°`,cx,cy+26);
+    ctx.fillStyle='#7d8896';ctx.fillText(`%${pc(k.v1,3)}/dk`,cx,cy+39)}
+  else{ctx.font='11px system-ui';ctx.fillText('ölçülüyor…',cx,cy+26)}
+  ctx.restore()}
+
 // ---- canlı bağlantı ----
 function mergeKl(add){const m=new Map(kl.map(k=>[k.t,k]));for(const k of add)m.set(k.t,k);kl=[...m.values()].sort((a,b)=>a.t-b.t);while(kl.length>1000)kl.shift()}
 async function start(){
   const g=++gen;if(ws){ws.onclose=null;ws.close()}
-  const so=loadSt(sym);curTr=so.curTr;book=null;buf=[];trades=[];
+  const so=loadSt(sym);curTr=so.curTr;book=null;buf=[];trades=[];secs=[];kin=null;seedSecs(g);olayText();
   wsState='Bağlanıyor…';updSt();
   const s=sym.toLowerCase();
   ws=new WebSocket(`wss://stream.binance.com:9443/stream?streams=${s}@depth@100ms/${s}@aggTrade/${s}@kline_1m`);
@@ -152,7 +265,7 @@ function onKline(k){const c={t:k.t,o:+k.o,h:+k.h,l:+k.l,c:+k.c};const last=kl[kl
 function onTrade(d){const p=+d.p,v=p*+d.q,t=d.T,buy=!d.m,t5=Math.floor(t/COL_MS)*COL_MS+COL_MS/2;
   const key=t5+'|'+(buy?1:0)+'|L'+Math.round(p/CFG[sym].tick);
   const o=curTr[key]||(curTr[key]={t:t5,p:0,v:0,buy});o.p=(o.p*o.v+p*v)/(o.v+v);o.v+=v;
-  trades.push({t,v,buy});const cut=Date.now()-60000;while(trades.length&&trades[0].t<cut)trades.shift()}
+  addSec(t,p);trades.push({t,v,buy});const cut=Date.now()-60000;while(trades.length&&trades[0].t<cut)trades.shift()}
 function bucketBook(lo,hi){const tk=CFG[sym].tick,m=new Map();
   for(const [side,mp] of [['b',book.b],['a',book.a]])for(const [p,q] of mp){if(p<lo||p>hi)continue;const k=Math.round(p/tk);const o=m.get(k)||{b:0,a:0};o[side]+=p*q;m.set(k,o)}
   return m}
@@ -187,6 +300,7 @@ function draw(){requestAnimationFrame(draw);
   const lm=liqMap[sym];if(liqOn&&lm&&!offset){const lastP=kl[kl.length-1].c;
     const na=lm.above.filter(x=>x[0]<lastP*1.03).sort((a,b)=>a[0]-b[0])[0],nb=lm.below.filter(x=>x[0]>lastP*0.97).sort((a,b)=>b[0]-a[0])[0];
     if(na)hi=Math.max(hi,na[0]+lm.bucket);if(nb)lo=Math.min(lo,nb[0]-lm.bucket)}
+  if(kin&&kin.pts&&!offset){hi=Math.max(hi,kin.hi);lo=Math.min(lo,kin.lo)}
   const pad=(hi-lo)*0.08+CFG[sym].tick*5;lo-=pad;hi+=pad;
   const X=t=>PW*(t-t0)/(t1-t0),Y=p=>H*(hi-p)/(hi-lo),tk=CFG[sym].tick,bh=Math.max(1,H*tk/(hi-lo));
   // tahmini likidasyon bantları
@@ -194,7 +308,7 @@ function draw(){requestAnimationFrame(draw);
     ctx.font='11px system-ui';ctx.textAlign='left';
     for(const [p,v,isL] of all){const y1=Y(p+lm.bucket/2),y2=Y(p-lm.bucket/2);if(y2<0||y1>H)continue;const a=0.10+0.30*v/mx;
       ctx.fillStyle=isL?`rgba(255,213,79,${a})`:`rgba(179,136,255,${a})`;ctx.fillRect(0,y1,PW,Math.max(2,y2-y1));
-      ctx.fillStyle=isL?'#ffd54f':'#b388ff';ctx.fillText(`${isL?'Long':'Short'} likid. ~${usd(v)}`,6,Math.max(12,Math.min(H-4,(y1+y2)/2+4)))}}
+      ctx.fillStyle=isL?'#ffd54f':'#b388ff';ctx.fillText(`${isL?'Long':'Short'} likid. ~${usd(v)}`,124,Math.max(12,Math.min(H-4,(y1+y2)/2+4)))}}
   // mumlar
   const cwid=Math.max(1,PW*60000/(t1-t0)*0.6);ctx.lineWidth=1;
   for(const k of vis){const x=X(k.t+30000);if(x>PW)continue;const up=k.c>=k.o;ctx.strokeStyle=ctx.fillStyle=up?'#16e08a':'#ff4d5e';ctx.lineWidth=1.5;
@@ -208,6 +322,7 @@ function draw(){requestAnimationFrame(draw);
   if(liqOn){const m=liqDone[sym]||{};for(const k in m){const a=m[k];if(a.t<t0||a.t>t1||a.v<CFG[sym].big*0.2)continue;const x=X(a.t);if(x>PW)continue;
     const r=Math.min(18,4+Math.sqrt(a.v/CFG[sym].big)*4),y=Y(a.p);ctx.beginPath();ctx.moveTo(x,y-r);ctx.lineTo(x+r,y);ctx.lineTo(x,y+r);ctx.lineTo(x-r,y);ctx.closePath();
     ctx.fillStyle=a.long?'rgba(255,213,79,.85)':'rgba(179,136,255,.85)';ctx.fill();ctx.strokeStyle='#000';ctx.stroke()}}
+  if(!offset)drawSector(X,Y,now,PW);
   // şimdi çizgisi ve son fiyat
   const last=kl[kl.length-1].c,xn=X(now);
   if(xn>0&&xn<PW){ctx.strokeStyle='rgba(255,255,255,.12)';ctx.beginPath();ctx.moveTo(xn,0);ctx.lineTo(xn,H);ctx.stroke()}
@@ -220,6 +335,7 @@ function draw(){requestAnimationFrame(draw);
   ctx.fillStyle='#0f141b';ctx.fillRect(PW+LAD,0,AX,H);ctx.fillStyle='#7d8896';ctx.font='11px system-ui';ctx.textAlign='left';
   const step=niceStep((hi-lo)/8);for(let p=Math.ceil(lo/step)*step;p<hi;p+=step)ctx.fillText(fmt(p),PW+LAD+4,Y(p)+4);
   ctx.fillStyle='#fff';ctx.fillRect(PW+LAD,Y(last)-9,AX,18);ctx.fillStyle='#000';ctx.fillText(fmt(last),PW+LAD+4,Y(last)+4);
+  drawRot();
   const tstep=[60e3,300e3,900e3,1800e3,3600e3,7200e3].find(s=>PW*s/(t1-t0)>60)||7200e3;
   ctx.fillStyle='#7d8896';ctx.textAlign='center';for(let t=Math.ceil(t0/tstep)*tstep;t<t1;t+=tstep){const x=X(t);if(x<PW-20)ctx.fillText(hhmm(t),x,H-6)}
 }
