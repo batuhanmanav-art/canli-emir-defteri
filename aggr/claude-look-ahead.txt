@@ -19,16 +19,23 @@ var yeniBar = bar.length !== sonBarNo
 var hareketler = []
 if (hazir) {
   for (let k = 0; k < 60; k++) hareketler.push(Math.abs(kapanis[k] / kapanis[k + 1] - 1) * 100)
-  hareketler.sort((a, b) => a - b)
+  hareketler.sort(function (a, b) { return a - b })
 }
 var normalHiz = hazir ? Math.max(hareketler[30], 0.003) : 0.05
 
 // hız: son pencerenin doğrusal regresyon eğimi (% / mum)
 var hizPen = mesafe == 3 ? 2 : mesafe == 5 ? 3 : mesafe == 10 ? 5 : mesafe == 30 ? 10 : 15
 var yarim = Math.max(1, Math.floor(hizPen / 2))
-var egimHesap = (bas, uzun) => { let sx = 0; let sy = 0; let sxx = 0; let sxy = 0; const ref = kapanis[bas + uzun - 1]; for (let k = 0; k < uzun; k++) { const yy = (kapanis[bas + uzun - 1 - k] / ref - 1) * 100; sx += k; sy += yy; sxx += k * k; sxy += k * yy } return (uzun * sxy - sx * sy) / (uzun * sxx - sx * sx) }
-var hiz = hazir ? egimHesap(0, hizPen) : 0
-var hizOnce = hazir ? egimHesap(yarim, hizPen) : 0
+var egimler = [0, 0]
+if (hazir) {
+  for (let j = 0; j < 2; j++) {
+    let bas = j * yarim; let sx = 0; let sy = 0; let sxx = 0; let sxy = 0; let taban = kapanis[bas + hizPen - 1]
+    for (let k = 0; k < hizPen; k++) { let yy = (kapanis[bas + hizPen - 1 - k] / taban - 1) * 100; sx += k; sy += yy; sxx += k * k; sxy += k * yy }
+    egimler[j] = (hizPen * sxy - sx * sy) / (hizPen * sxx - sx * sx)
+  }
+}
+var hiz = egimler[0]
+var hizOnce = egimler[1]
 var ivme = (hiz - hizOnce) / yarim
 var pruvaSek = Math.atan(hiz / (normalHiz * Math.sqrt(1.2 / hizPen))) * 180 / Math.PI
 
@@ -59,12 +66,16 @@ if (yeniBar && phDeger[1]) tepeler.push(phDeger[1])
 if (yeniBar && plDeger[1]) dipler.push(plDeger[1])
 if (tepeler.length > 60) tepeler.shift()
 if (dipler.length > 60) dipler.shift()
-tepeler = tepeler.filter(v => v >= ohlc.high)
-dipler = dipler.filter(v => v <= ohlc.low)
+var kalanTepe = []
+for (let k = 0; k < tepeler.length; k++) { if (tepeler[k] >= ohlc.high) kalanTepe.push(tepeler[k]) }
+tepeler = kalanTepe
+var kalanDip = []
+for (let k = 0; k < dipler.length; k++) { if (dipler[k] <= ohlc.low) kalanDip.push(dipler[k]) }
+dipler = kalanDip
 
 var engel = 0
-if (yon > 0) { for (const s of tepeler) { if (s > c0 && s <= bandUst && (!engel || s < engel)) engel = s } }
-if (yon < 0) { for (const s of dipler) { if (s < c0 && s >= bandAlt && (!engel || s > engel)) engel = s } }
+if (yon > 0) { for (let k = 0; k < tepeler.length; k++) { let t = tepeler[k]; if (t > c0 && t <= bandUst && (!engel || t < engel)) engel = t } }
+if (yon < 0) { for (let k = 0; k < dipler.length; k++) { let t = dipler[k]; if (t < c0 && t >= bandAlt && (!engel || t > engel)) engel = t } }
 engelKayit(3) = engel
 
 // çizimler (ilk çizgi işaretler için görünmez fiyat)
