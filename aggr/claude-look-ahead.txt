@@ -43,12 +43,12 @@ var pruvaSek = Math.atan(hiz / (normalHiz * Math.sqrt(1.2 / hizPen))) * 180 / Ma
 pruvaIki(4) = hazir ? Math.atan((kapanis / kapanis[2] - 1) * 50 / (normalHiz * Math.sqrt(0.5))) * 180 / Math.PI : 0
 
 // sektör (bant)
-var vmax = 2 * Math.abs(hiz) + normalHiz
+var vmax = 1.5 * Math.abs(hiz) + 0.5 * normalHiz
 var tavan = Math.max(2, mesafe / 10)
 var yolSon = 0
 var ustSon = 0
 var altSon = 0
-for (let k = 1; k <= mesafe; k++) { const vt = Math.max(-vmax, Math.min(vmax, hiz + ivme * k)); yolSon += vt; yolSon = Math.max(-tavan, Math.min(tavan, yolSon)); const gen = 0.3 * Math.abs(hiz) * k + 0.8 * normalHiz * Math.sqrt(k); ustSon = Math.max(ustSon, yolSon + gen); altSon = Math.min(altSon, yolSon - gen) }
+for (let k = 1; k <= mesafe; k++) { const vt = Math.max(-vmax, Math.min(vmax, (hiz + 0.5 * ivme * Math.min(k, yarim)) * Math.pow(0.85, k))); yolSon += vt; yolSon = Math.max(-tavan, Math.min(tavan, yolSon)); const gen = 0.3 * Math.abs(hiz) * k + 1.2 * normalHiz * Math.sqrt(k); ustSon = Math.max(ustSon, yolSon + gen); altSon = Math.min(altSon, yolSon - gen) }
 var c0 = ohlc.close
 var bandUst = c0 * (1 + ustSon / 100)
 var bandAlt = c0 * (1 + altSon / 100)
