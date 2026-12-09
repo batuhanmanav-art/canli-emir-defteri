@@ -1,0 +1,164 @@
+//@version=6
+indicator("Claude Look-ahead + ROT", shorttitle = "Look-ahead", overlay = true, max_lines_count = 60, max_labels_count = 60, max_polylines_count = 4)
+
+// Gemicilikteki ECDIS look-ahead fikri:
+//   Pruva  = fiyatın şu anki gidiş yönü (0° yatay, +90° dik yukarı, -90° dik aşağı)
+//   ROT    = pruvanın mum başına değişimi (Rate of Turn, 1 dk grafikte °/dk)
+//   Sektör = mevcut hız ve ivmeyle önümüzdeki 3/5/10 mumda fiyatın gidebileceği alan
+// Sektöre dokunulmamış bir tepe/dip (stoplar) veya dünkü tepe/dip girerse "önünde engel var" uyarısı.
+// Emir defteri ve likidasyon verisi TradingView'de yok: onlar Emir Defteri uygulamasında.
+
+menzil     = input.string("Orta (5 mum)", "Look-ahead mesafesi", options = ["Kısa (3 mum)", "Orta (5 mum)", "Uzun (10 mum)"])
+pivLen     = input.int(5, "Tepe/dip: iki yanda kaç mum", minval = 2)
+rotPruva   = input.float(75, "ROT uyarısı: önceki pruva en az (°)", minval = 30, maxval = 89)
+rotKarsi   = input.float(45, "ROT uyarısı: yeni pruva ters yönde en az (°)", minval = 10, maxval = 89)
+engelPruva = input.float(45, "Engel uyarısı: pruva en az (°)", minval = 10, maxval = 89)
+gunluk     = input.bool(true, "Dünkü tepe/dibi de engel say")
+tabloGoster = input.bool(true, "Bilgi tablosu")
+
+T  = menzil == "Kısa (3 mum)" ? 3 : menzil == "Orta (5 mum)" ? 5 : 10
+W  = T == 3 ? 2 : T == 5 ? 3 : 5          // hız penceresi (mum)
+HW = math.max(1, int(W / 2))
+
+// normal oynaklık: son 60 mumda tipik mum hareketi (%)
+m = math.max(nz(ta.median(math.abs(close / close[1] - 1) * 100, 60), 0.05), 0.003)
+vref(int w) => m * math.sqrt(1.2 / w)
+pruvaOf(float v, int w) => math.todegrees(math.atan(v / vref(w)))
+hiz(int w) => (ta.linreg(close, w, 0) - ta.linreg(close, w, 1)) / close * 100   // % / mum
+
+// ROT: 2 mumluk hızın pruvası ve 2 mum önceki hali
+v2     = hiz(2)
+h2     = pruvaOf(v2, 2)
+h2Once = nz(h2[2])
+rot    = (h2 - h2Once) / 2                 // ° / mum
+rotDonus = math.abs(h2Once) >= rotPruva and math.abs(h2) >= rotKarsi and math.sign(h2) != math.sign(h2Once)
+
+// sektör
+v     = hiz(W)
+acc   = (v - nz(v[HW])) / HW
+pruva = pruvaOf(v, W)
+dir   = math.abs(pruva) >= engelPruva ? int(math.sign(v)) : 0
+vm    = 2 * math.abs(v) + m
+float c = 0.0
+float secHi = 0.0
+float secLo = 0.0
+for i = 1 to T
+    vt = math.max(-vm, math.min(vm, v + acc * i))
+    c := math.max(-2.0, math.min(2.0, c + vt))
+    w = 0.3 * math.abs(v) * i + 0.8 * m * math.sqrt(i)
+    secHi := math.max(secHi, c + w)
+    secLo := math.min(secLo, c - w)
+hiP = close * (1 + secHi / 100)
+loP = close * (1 + secLo / 100)
+
+// dokunulmamış tepe/dipler (stop kümeleri)
+var tepeler = array.new<float>()
+var dipler  = array.new<float>()
+ph = ta.pivothigh(high, pivLen, pivLen)
+pl = ta.pivotlow(low, pivLen, pivLen)
+if not na(ph)
+    array.push(tepeler, ph)
+if not na(pl)
+    array.push(dipler, pl)
+if array.size(tepeler) > 60
+    array.shift(tepeler)
+if array.size(dipler) > 60
+    array.shift(dipler)
+// fiyatın geçtiği seviyeler silinir
+if array.size(tepeler) > 0
+    for i = array.size(tepeler) - 1 to 0
+        if high > array.get(tepeler, i)
+            array.remove(tepeler, i)
+if array.size(dipler) > 0
+    for i = array.size(dipler) - 1 to 0
+        if low < array.get(dipler, i)
+            array.remove(dipler, i)
+
+dunTepe = request.security(syminfo.tickerid, "D", high[1], lookahead = barmerge.lookahead_on)
+dunDip  = request.security(syminfo.tickerid, "D", low[1],  lookahead = barmerge.lookahead_on)
+
+// sektördeki en yakın engel
+float engel = na
+string engelAd = ""
+if dir > 0
+    for i = 0 to array.size(tepeler) - 1
+        if array.size(tepeler) == 0
+            break
+        p = array.get(tepeler, i)
+        if p > close and p <= hiP and (na(engel) or p < engel)
+            engel := p
+            engelAd := "tepe: üstünde stoplar"
+    if gunluk and dunTepe > close and dunTepe <= hiP and (na(engel) or dunTepe < engel)
+        engel := dunTepe
+        engelAd := "dünkü tepe"
+if dir < 0
+    for i = 0 to array.size(dipler) - 1
+        if array.size(dipler) == 0
+            break
+        p = array.get(dipler, i)
+        if p < close and p >= loP and (na(engel) or p > engel)
+            engel := p
+            engelAd := "dip: altında stoplar"
+    if gunluk and dunDip < close and dunDip >= loP and (na(engel) or dunDip > engel)
+        engel := dunDip
+        engelAd := "dünkü dip"
+engelVar  = not na(engel)
+engelYeni = engelVar and (na(engel[1]) or engel != engel[1])
+
+// çizim: son mumda sektör konisi + engel çizgisi
+var polyline koni = na
+var polyline orta = na
+var line engelCizgi = na
+var label engelEtiket = na
+if barstate.islast
+    polyline.delete(koni)
+    polyline.delete(orta)
+    line.delete(engelCizgi)
+    label.delete(engelEtiket)
+    ust = array.new<chart.point>()
+    alt = array.new<chart.point>()
+    mid = array.new<chart.point>()
+    float cc = 0.0
+    array.push(ust, chart.point.from_index(bar_index, close))
+    array.push(mid, chart.point.from_index(bar_index, close))
+    for i = 1 to T
+        vt = math.max(-vm, math.min(vm, v + acc * i))
+        cc := math.max(-2.0, math.min(2.0, cc + vt))
+        w = 0.3 * math.abs(v) * i + 0.8 * m * math.sqrt(i)
+        array.push(ust, chart.point.from_index(bar_index + i, close * (1 + (cc + w) / 100)))
+        array.push(mid, chart.point.from_index(bar_index + i, close * (1 + cc / 100)))
+        array.unshift(alt, chart.point.from_index(bar_index + i, close * (1 + (cc - w) / 100)))
+    noktalar = array.concat(ust, alt)
+    renk = engelVar ? color.rgb(255, 145, 0) : color.rgb(41, 121, 255)
+    koni := polyline.new(noktalar, closed = true, line_color = color.new(renk, 30), fill_color = color.new(renk, 82))
+    orta := polyline.new(mid, line_color = color.new(color.white, 40), line_style = line.style_dashed)
+    if engelVar
+        engelCizgi := line.new(bar_index, engel, bar_index + T, engel, color = color.rgb(255, 77, 94), width = 2)
+        engelEtiket := label.new(bar_index + T, engel, "🎯 " + engelAd, style = label.style_label_left, color = color.new(color.black, 100), textcolor = color.rgb(255, 77, 94), size = size.small)
+
+// ROT dönüş işaretleri (mum kapanınca kesinleşir)
+plotshape(rotDonus and h2 > 0, "ROT yukarı dönüş", shape.triangleup, location.belowbar, color.rgb(22, 224, 138), text = "ROT", size = size.tiny)
+plotshape(rotDonus and h2 < 0, "ROT aşağı dönüş", shape.triangledown, location.abovebar, color.rgb(224, 64, 251), text = "ROT", size = size.tiny)
+
+// bilgi tablosu
+fmtDeg(float x) => (x >= 0 ? "+" : "") + str.tostring(math.round(x)) + "°"
+var table t = table.new(position.top_right, 2, 5, bgcolor = color.new(color.black, 30), border_width = 1)
+if tabloGoster and barstate.islast
+    table.cell(t, 0, 0, "Pruva", text_color = color.gray, text_size = size.small)
+    table.cell(t, 1, 0, (pruva > 15 ? "↗ " : pruva < -15 ? "↘ " : "→ ") + fmtDeg(pruva), text_color = pruva > 15 ? #16e08a : pruva < -15 ? #ff4d5e : color.silver, text_size = size.small)
+    table.cell(t, 0, 1, "ROT (°/mum)", text_color = color.gray, text_size = size.small)
+    table.cell(t, 1, 1, fmtDeg(rot), text_color = math.abs(rot) < 20 ? color.silver : rot > 0 ? #16e08a : #ff4d5e, text_size = size.small)
+    table.cell(t, 0, 2, "Hız", text_color = color.gray, text_size = size.small)
+    table.cell(t, 1, 2, "%" + str.tostring(v, "#.###") + "/mum", text_color = color.silver, text_size = size.small)
+    table.cell(t, 0, 3, "Sektör (" + str.tostring(T) + " mum)", text_color = color.gray, text_size = size.small)
+    table.cell(t, 1, 3, str.tostring(loP, format.mintick) + " – " + str.tostring(hiP, format.mintick), text_color = color.silver, text_size = size.small)
+    table.cell(t, 0, 4, "Engel", text_color = color.gray, text_size = size.small)
+    table.cell(t, 1, 4, engelVar ? str.tostring(engel, format.mintick) + " " + engelAd : "yok", text_color = engelVar ? #ff9100 : color.silver, text_size = size.small)
+
+// alarmlar
+alertcondition(engelYeni, "Önünde engel var", "{{ticker}}: look-ahead sektöründe engel var (tepe/dip stopları). Fiyat {{close}}")
+alertcondition(rotDonus, "ROT: dönüş hızlandı", "{{ticker}}: dönüş hızlandı (ROT). Fiyat {{close}}")
+if engelYeni
+    alert(syminfo.ticker + " ÖNÜNDE ENGEL (" + (dir > 0 ? "yukarı" : "aşağı") + "): " + engelAd + " " + str.tostring(engel, format.mintick) + " · fiyat " + str.tostring(close, format.mintick), alert.freq_once_per_bar)
+if rotDonus
+    alert(syminfo.ticker + " DÖNÜŞ HIZLANDI: ROT " + fmtDeg(rot) + "/mum · fiyat " + str.tostring(close, format.mintick), alert.freq_once_per_bar_close)
