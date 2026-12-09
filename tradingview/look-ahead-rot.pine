@@ -39,15 +39,15 @@ acc   = (v - nz(v[HW])) / HW
 pruva = pruvaOf(v, W)
 dir   = math.abs(pruva) >= engelPruva ? int(math.sign(v)) : 0
 vm    = 2 * math.abs(v) + m
-float c = 0.0
+float yol = 0.0
 float secHi = 0.0
 float secLo = 0.0
 for i = 1 to T
     vt = math.max(-vm, math.min(vm, v + acc * i))
-    c := math.max(-2.0, math.min(2.0, c + vt))
+    yol := math.max(-2.0, math.min(2.0, yol + vt))
     w = 0.3 * math.abs(v) * i + 0.8 * m * math.sqrt(i)
-    secHi := math.max(secHi, c + w)
-    secLo := math.min(secLo, c - w)
+    secHi := math.max(secHi, yol + w)
+    secLo := math.min(secLo, yol - w)
 hiP = close * (1 + secHi / 100)
 loP = close * (1 + secLo / 100)
 
@@ -142,7 +142,7 @@ plotshape(rotDonus and h2 < 0, "ROT aşağı dönüş", shape.triangledown, loca
 
 // bilgi tablosu
 fmtDeg(float x) => (x >= 0 ? "+" : "") + str.tostring(math.round(x)) + "°"
-var table t = table.new(position.top_right, 2, 5, bgcolor = color.new(color.black, 30), border_width = 1)
+var table t = table.new(position.bottom_left, 2, 5, bgcolor = color.new(color.black, 30), border_width = 1)
 if tabloGoster and barstate.islast
     table.cell(t, 0, 0, "Pruva", text_color = color.gray, text_size = size.small)
     table.cell(t, 1, 0, (pruva > 15 ? "↗ " : pruva < -15 ? "↘ " : "→ ") + fmtDeg(pruva), text_color = pruva > 15 ? #16e08a : pruva < -15 ? #ff4d5e : color.silver, text_size = size.small)
