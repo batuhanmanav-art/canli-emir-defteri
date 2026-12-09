@@ -1,0 +1,15 @@
+// Claude ROT (aggr.trade). Ayrı panelde: sütunlar ROT (derece / mum), beyaz çizgi pruva (derece).
+// Yeşil sütun: yukarı dönüyor, kırmızı: aşağı dönüyor. Pruva +90 dik yukarı, -90 dik aşağı.
+var ohlc = avg_ohlc(bar)
+kapanisR(62) = ohlc.close
+var hazirR = bar.length > 66
+var hareketR = []
+if (hazirR) {
+  for (let k = 0; k < 60; k++) hareketR.push(Math.abs(kapanisR[k] / kapanisR[k + 1] - 1) * 100)
+  hareketR.sort((a, b) => a - b)
+}
+var normalR = hazirR ? Math.max(hareketR[30], 0.003) : 0.05
+pruvaR(3) = hazirR ? Math.atan((kapanisR / kapanisR[1] - 1) * 100 / (normalR * Math.sqrt(0.6))) * 180 / Math.PI : 0
+var rotR = (pruvaR - pruvaR[2]) / 2
+histogram({time: time, value: rotR, color: rotR >= 0 ? 'rgba(22,224,138,0.7)' : 'rgba(255,77,94,0.7)'}, title=ROT)
+line(pruvaR, color="rgba(255,255,255,0.8)", title=Pruva)
