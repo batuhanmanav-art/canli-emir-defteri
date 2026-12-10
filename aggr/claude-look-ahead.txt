@@ -85,7 +85,9 @@ if (!seviyeler) {
   seviyeler = {}
 }
 if (series[0].createPriceLine) {
-  if (!seviyeler.ust) {
+  if (!seviyeler.ust || seviyeler.seri !== series[0]) {
+    seviyeler.seri = series[0]
+    seviyeler.eng = null
     seviyeler.ust = series[0].createPriceLine({ price: bandUst, color: 'rgba(41,121,255,0.9)', lineWidth: 1, lineStyle: 2, axisLabelVisible: true, title: 'LA üst' })
     seviyeler.alt = series[0].createPriceLine({ price: bandAlt, color: 'rgba(41,121,255,0.9)', lineWidth: 1, lineStyle: 2, axisLabelVisible: true, title: 'LA alt' })
     seviyeler.orta = series[0].createPriceLine({ price: bandOrta, color: 'rgba(255,255,255,0.55)', lineWidth: 1, lineStyle: 1, axisLabelVisible: false, title: 'tahmin' })
