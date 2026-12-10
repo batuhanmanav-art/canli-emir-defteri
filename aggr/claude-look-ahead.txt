@@ -1,7 +1,6 @@
 // Claude Look-ahead (aggr.trade). Fiyat grafiğine eklenir.
-// Mavi bant: mevcut hız ve ivmeyle N mum sonra fiyatın olabileceği aralık (N mum ileri kaydırılmış, sağ uçta geleceği gösterir)
-// Kesikli çizgi: tahminin ortası. Kırmızı çizgi: banda giren en yakın dokunulmamış tepe/dip (stoplar).
-// İşaretler: ROT (dönüş hızlandı) ve yeni engel. Yatırım tavsiyesi değildir.
+// Mavi kesikli "LA üst / LA alt": mevcut hız ve ivmeyle N mum içinde fiyatın ulaşabileceği aralık. İnce beyaz: tahminin ortası.
+// Kırmızı ENGEL: o aralığa giren en yakın dokunulmamış tepe/dip (stoplar). İşaretler: ROT (dönüş hızlandı). Yatırım tavsiyesi değildir.
 laMesafe = option(type=list, options=[3, 5, 10, 30, 60], default=5, label="Look-ahead mesafesi (mum)", rebuild=true)
 engelEsik = option(default=45, label="Engel: pruva en az (derece)")
 rotOnceEsik = option(default=75, label="ROT: önceki pruva en az (derece)")
@@ -78,11 +77,26 @@ if (yon > 0) { for (let k = 0; k < tepeler.length; k++) { let t = tepeler[k]; if
 if (yon < 0) { for (let k = 0; k < dipler.length; k++) { let t = dipler[k]; if (t < c0 && t >= bandAlt && (!engelFiyat || t > engelFiyat)) engelFiyat = t } }
 engelKayit(3) = engelFiyat
 
-// çizimler (ilk çizgi işaretler için görünmez fiyat)
+// çizim: görünmez fiyat çizgisi (işaret ve seviye çizgilerinin taşıyıcısı)
 line(c0, color=transparent, title=Fiyat)
-cloudarea(bandAlt, bandUst, offset=laMesafe, positiveColor="rgba(41,121,255,0.10)", negativeColor="rgba(41,121,255,0.10)", positiveLineColor="rgba(41,121,255,0.45)", negativeLineColor="rgba(41,121,255,0.45)", title=Sektor)
-line(bandOrta, offset=laMesafe, color="rgba(255,255,255,0.6)", lineStyle=2, title=Tahmin)
-line(engelFiyat ? {time: time, value: engelFiyat} : {time: time}, color="#ff4d5e", lineWidth=2, title=Engel)
+
+// güncel sektör: sağ eksende yatay seviye çizgileri (geçmişte iz bırakmaz)
+if (!seviyeler) {
+  seviyeler = {}
+}
+if (series[0].createPriceLine) {
+  if (!seviyeler.ust) {
+    seviyeler.ust = series[0].createPriceLine({ price: bandUst, color: 'rgba(41,121,255,0.9)', lineWidth: 1, lineStyle: 2, axisLabelVisible: true, title: 'LA üst' })
+    seviyeler.alt = series[0].createPriceLine({ price: bandAlt, color: 'rgba(41,121,255,0.9)', lineWidth: 1, lineStyle: 2, axisLabelVisible: true, title: 'LA alt' })
+    seviyeler.orta = series[0].createPriceLine({ price: bandOrta, color: 'rgba(255,255,255,0.55)', lineWidth: 1, lineStyle: 1, axisLabelVisible: false, title: 'tahmin' })
+  }
+  seviyeler.ust.applyOptions({ price: bandUst, title: 'LA üst ' + mesafe + 'm' })
+  seviyeler.alt.applyOptions({ price: bandAlt, title: 'LA alt ' + mesafe + 'm' })
+  seviyeler.orta.applyOptions({ price: bandOrta })
+  if (engelFiyat && !seviyeler.eng) seviyeler.eng = series[0].createPriceLine({ price: engelFiyat, color: '#ff4d5e', lineWidth: 2, lineStyle: 0, axisLabelVisible: true, title: 'ENGEL' })
+  if (engelFiyat && seviyeler.eng) seviyeler.eng.applyOptions({ price: engelFiyat })
+  if (!engelFiyat && seviyeler.eng) { series[0].removePriceLine(seviyeler.eng); seviyeler.eng = null }
+}
 
 // işaretler: kapanan mum için
 if (bekleyen.length) {
@@ -95,9 +109,6 @@ if (yeniBar && hazir) {
   var simdi = pruvaIki[1]
   if (Math.abs(once) >= rotOnceEsik && Math.abs(simdi) >= rotTersEsik && Math.sign(once) !== Math.sign(simdi)) {
     bekleyen.push({ time: time - bar.timeframe, position: simdi > 0 ? 'belowBar' : 'aboveBar', color: simdi > 0 ? '#16e08a' : '#e040fb', shape: simdi > 0 ? 'arrowUp' : 'arrowDown', text: 'ROT' })
-  }
-  if (engelKayit[1] && !engelKayit[2]) {
-    bekleyen.push({ time: time - bar.timeframe, position: engelKayit[1] > c0 ? 'aboveBar' : 'belowBar', color: '#ff9100', shape: 'circle', text: 'engel' })
   }
 }
 sonBarNo = bar.length
