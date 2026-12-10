@@ -85,7 +85,10 @@ if (!seviyeler) {
   seviyeler = {}
 }
 if (series[0].createPriceLine) {
-  if (!seviyeler.ust || seviyeler.seri !== series[0]) {
+  if (!seviyeler.ust || seviyeler.seri !== series[0] || yeniBar) {
+    // aggr geçmişi yeniden çizerken seviye çizgilerini silebiliyor: her yeni mumda baştan kur
+    if (seviyeler.ust) { try { series[0].removePriceLine(seviyeler.ust); series[0].removePriceLine(seviyeler.alt); series[0].removePriceLine(seviyeler.orta) } catch (hata) {} }
+    if (seviyeler.eng) { try { series[0].removePriceLine(seviyeler.eng) } catch (hata) {} }
     seviyeler.seri = series[0]
     seviyeler.eng = null
     seviyeler.ust = series[0].createPriceLine({ price: bandUst, color: 'rgba(41,121,255,0.9)', lineWidth: 1, lineStyle: 2, axisLabelVisible: true, title: 'LA üst' })
